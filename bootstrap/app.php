@@ -1,0 +1,37 @@
+<?php
+
+use App\Shared\Exceptions\AppException;
+use App\Shared\Exceptions\NotFoundException;
+use App\Shared\Exceptions\UnauthorizedException;
+use App\Shared\Http\ApiResponse;
+use App\Shared\Http\Middleware\ForceJsonResponse;
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        api: __DIR__.'/../routes/api.php',
+        commands: __DIR__.'/../routes/console.php',
+        health: '/up',
+    )
+    ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->api(prepend: [
+            ForceJsonResponse::class,
+        ]);
+    })
+    ->withExceptions(function (Exceptions $exceptions): void {
+        // Render AppExceptions as structured JSON
+        $exceptions->render(function (AppException $e, Request $request) {
+            if ($request->expectsJson()) {
+                $status = match (true) {
+                    $e instanceof NotFoundException => 404,
+                    $e instanceof UnauthorizedException => 403,
+                    default => 500,
+                };
+
+                return ApiResponse::error($e->getUserMessage(), $status);
+            }
+        });
+    })->create();
