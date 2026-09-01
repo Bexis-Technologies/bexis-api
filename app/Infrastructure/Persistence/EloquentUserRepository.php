@@ -6,7 +6,7 @@ namespace App\Infrastructure\Persistence;
 
 use App\Domain\Company\Models\Company;
 use App\Domain\Identity\Repositories\UserRepositoryInterface;
-use App\Models\User;
+use App\Domain\Identity\Models\User;
 
 /**
  * Eloquent-backed implementation of the user persistence contract.

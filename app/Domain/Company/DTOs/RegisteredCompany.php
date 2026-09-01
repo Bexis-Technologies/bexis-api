@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Company\DTOs;
 
 use App\Domain\Company\Models\Company;
-use App\Models\User;
+use App\Domain\Identity\Models\User;
 
 /**
  * The result of RegisterCompanyAction: the persisted company, its owner, and

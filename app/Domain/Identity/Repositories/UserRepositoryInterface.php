@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Identity\Repositories;
 
 use App\Domain\Company\Models\Company;
-use App\Models\User;
+use App\Domain\Identity\Models\User;
 
 /**
  * Persistence contract for users.
