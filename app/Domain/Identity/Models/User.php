@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domain\Identity\Models;
+
+use App\Domain\Company\Models\Company;
+use App\Shared\Enums\RoleName;
+use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+use Laravel\Sanctum\HasApiTokens;
+use Spatie\Permission\Traits\HasRoles;
+
+/**
+ * Mass-assignment is deliberately narrow. Each omission has a reason:
+ *
+ *   - `company_id` — tenancy. Always create users through the relationship
+ *     (`$company->users()->create(...)`), which sets the key directly. If it
+ *     were fillable, a crafted payload could plant a user in another company.
+ *   - `email_verified_at` — proof of inbox ownership. Only the verification
+ *     flow may set it (see markEmailAsVerified()).
+ *   - `oauth_provider`, `oauth_provider_id` — identity, set by the OAuth
+ *     callback. Fillable would let anyone claim a Google account.
+ *
+ * `oauth_provider_id` is also hidden so it never leaks in a JSON response.
+ */
+#[Fillable(['name', 'email', 'password', 'job_title', 'avatar_url'])]
+#[Hidden(['password', 'remember_token', 'oauth_provider_id'])]
+class User extends Authenticatable
+{
+    /** @use HasFactory<UserFactory> */
+    use HasApiTokens, HasFactory, HasRoles, Notifiable;
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'email_verified_at' => 'datetime',
+            'password' => 'hashed',
+        ];
+    }
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    public function emailVerificationTokens(): HasMany
+    {
+        return $this->hasMany(EmailVerificationToken::class);
+    }
+
+    /**
+     * Invitations this user has sent out (Owner/Admin inviting their team).
+     */
+    public function sentInvitations(): HasMany
+    {
+        return $this->hasMany(TeamInvitation::class, 'invited_by');
+    }
+
+    /**
+     * Bexis staff sit above tenancy. Delegates to Spatie's hasRole() (from the
+     * HasRoles trait); passing the enum's ->value keeps the check readable and
+     * typo-proof at the call site.
+     */
+    public function isSuperAdmin(): bool
+    {
+        return $this->hasRole(RoleName::SuperAdmin->value);
+    }
+
+    public function hasVerifiedEmail(): bool
+    {
+        return ! is_null($this->email_verified_at);
+    }
+
+    /**
+     * `forceFill` bypasses mass-assignment on purpose — this is our own trusted
+     * code granting verification, exactly the case the guard exists to keep
+     * request input out of.
+     */
+    public function markEmailAsVerified(): bool
+    {
+        return $this->forceFill(['email_verified_at' => now()])->save();
+    }
+
+    /**
+     * Google/Microsoft sign-ups have no password, so anything offering
+     * "change password" or password login must check this first.
+     */
+    public function hasPassword(): bool
+    {
+        return ! is_null($this->password);
+    }
+    
+    protected static function newFactory(): UserFactory
+    {
+        return UserFactory::new();
+    }
+}
