@@ -99,4 +99,9 @@ class User extends Authenticatable
     {
         return ! is_null($this->password);
     }
+    
+    protected static function newFactory(): UserFactory
+    {
+        return UserFactory::new();
+    }
 }
