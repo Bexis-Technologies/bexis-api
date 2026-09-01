@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Company\Models;
 
 use App\Domain\Identity\Models\TeamInvitation;
-use App\Models\User;
+use App\Domain\Identity\Models\User;
 use App\Shared\Enums\CompanyStatus;
 use App\Shared\Enums\RoleName;
 use Database\Factories\CompanyFactory;

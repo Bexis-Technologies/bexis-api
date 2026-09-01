@@ -2,11 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App\Models;
+namespace App\Domain\Identity\Models;
 
 use App\Domain\Company\Models\Company;
-use App\Domain\Identity\Models\EmailVerificationToken;
-use App\Domain\Identity\Models\TeamInvitation;
 use App\Shared\Enums\RoleName;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
