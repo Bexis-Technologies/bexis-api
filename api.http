@@ -1,3 +1,4 @@
+# Register a new company + owner
 @baseUrl = http://localhost:8000/api/v1
 
 ### Register a new company + owner   (click "Send Request" just above this line)
@@ -7,9 +8,9 @@ Content-Type: application/json
 Accept: application/json
 
 {
-  "company_name": "Novaji",
-  "name": "Ada Novaji",
-  "email": "ada@novaji.test",
+  "company_name": "Novaji Introserve",
+  "name": "scape Novaji",
+  "email": "scapeamelia@gmail.com",
   "password": "password123",
   "password_confirmation": "password123",
   "industry": "Software",
@@ -25,3 +26,78 @@ Accept: application/json
 GET {{baseUrl}}/user
 Authorization: Bearer {{token}}
 Accept: application/json
+
+
+#email verification code and resend code
+
+
+# Bexis — Email Verification: manual end-to-end test
+#
+# Runs in the JetBrains HTTP client (PhpStorm: just click the green ▶ next to a
+# request) OR the VS Code "REST Client" extension. Pure HTTP, no plugins beyond that.
+#
+# HOW TO USE
+#   1. Start the API:  php artisan serve   (serves http://localhost:8000)
+#   2. Run request #1 (Register). Copy "data.token" from the response into @token below.
+#   3. Open storage/logs/laravel.log, find the 6-digit code from the email, put it in @code.
+#   4. Run request #2 (Verify). Expect 200 with data.user.email_verified = true.
+#
+# NOTE: the email is unique. To register again, change the email or run
+#       `php artisan migrate:fresh --seed` (wipes data) then re-seed roles.
+
+@baseUrl = http://localhost:8000/api/v1
+@token = PASTE_data.token_FROM_REQUEST_1
+@code = PASTE_6_DIGITS_FROM_laravel.log
+
+### 1. Register (public) — returns data.token AND triggers the verification email
+POST {{baseUrl}}/register
+Content-Type: application/json
+Accept: application/json
+
+{
+  "company_name": "TechNova",
+  "name": "Ada Lovelace",
+  "email": "ada@technovaaa.test",
+  "password": "password123",
+  "password_confirmation": "password123",
+  "industry": "Software",
+  "size": "11-50",
+  "country": "NG",
+  "job_title": "Founder"
+}
+
+### 2. Verify — needs the Bearer token (#1) + the code (from the log). Expect 200.
+POST {{baseUrl}}/email/verify
+Authorization: Bearer 8|O2NPVPiTM9wtCA2XgOTPK0VtaLVeVt0w7gYhKC382024c1fe
+Content-Type: application/json
+Accept: application/json
+
+{
+  "code": "917625"
+}
+
+### 3. Resend a fresh code — writes a NEW code to the log. Expect 200.
+### Run this again within 60s → 429 (that is the cooldown working).
+POST {{baseUrl}}/email/resend
+Authorization: Bearer {{token}}
+Accept: application/json
+
+### 4. (Error case) Wrong code → 422, success:false. Try this BEFORE verifying.
+POST {{baseUrl}}/email/verify
+Authorization: Bearer {{token}}
+Content-Type: application/json
+Accept: application/json
+
+{
+  "code": "000000"
+}
+
+### 5. (Error case) No token → 401 Unauthorized.
+POST {{baseUrl}}/email/verify
+Content-Type: application/json
+Accept: application/json
+
+{
+  "code": "123456"
+}
+

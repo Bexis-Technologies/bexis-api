@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Domain\Company\Repositories\CompanyRepositoryInterface;
+use App\Domain\Identity\Repositories\EmailVerificationTokenRepositoryInterface;
 use App\Domain\Identity\Repositories\UserRepositoryInterface;
 use App\Infrastructure\Persistence\EloquentCompanyRepository;
+use App\Infrastructure\Persistence\EloquentEmailVerificationTokenRepository;
 use App\Infrastructure\Persistence\EloquentUserRepository;
 use Illuminate\Support\ServiceProvider;
 
@@ -19,6 +21,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(CompanyRepositoryInterface::class, EloquentCompanyRepository::class);
         $this->app->bind(UserRepositoryInterface::class, EloquentUserRepository::class);
+        $this->app->bind(EmailVerificationTokenRepositoryInterface::class, EloquentEmailVerificationTokenRepository::class);
     }
 
     /**
@@ -26,6 +29,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Listeners in app/Listeners are auto-discovered by Laravel from their
+        // handle() type-hint, so the CompanyRegistered → SendEmailVerificationCode
+        // wire needs no explicit registration. (Adding one here would DOUBLE it —
+        // the listener would run twice.)
     }
 }

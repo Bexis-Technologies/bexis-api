@@ -1,6 +1,8 @@
 <?php
 
 use App\Shared\Exceptions\AppException;
+use App\Shared\Exceptions\EmailAlreadyVerifiedException;
+use App\Shared\Exceptions\InvalidVerificationCodeException;
 use App\Shared\Exceptions\NotFoundException;
 use App\Shared\Exceptions\UnauthorizedException;
 use App\Shared\Http\ApiResponse;
@@ -28,6 +30,8 @@ return Application::configure(basePath: dirname(__DIR__))
                 $status = match (true) {
                     $e instanceof NotFoundException => 404,
                     $e instanceof UnauthorizedException => 403,
+                    $e instanceof InvalidVerificationCodeException => 422,
+                    $e instanceof EmailAlreadyVerifiedException => 422,
                     default => 500,
                 };
 

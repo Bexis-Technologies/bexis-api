@@ -8,6 +8,7 @@ use App\Domain\Company\DTOs\RegisterCompanyData;
 use App\Domain\Company\DTOs\RegisteredCompany;
 use App\Domain\Company\Repositories\CompanyRepositoryInterface;
 use App\Domain\Identity\Repositories\UserRepositoryInterface;
+use App\Domain\Company\Events\CompanyRegistered;
 use App\Shared\Enums\RoleName;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -32,7 +33,7 @@ final class RegisterCompanyAction
 
     public function execute(RegisterCompanyData $data): RegisteredCompany
     {
-        return DB::transaction(function () use ($data): RegisteredCompany {
+        $registered = DB::transaction(function () use ($data): RegisteredCompany {
             $slug = $this->generateUniqueSlug($data->companyName);
 
             $company = $this->companies->create([
@@ -55,16 +56,20 @@ final class RegisterCompanyAction
 
             $token = $owner->createToken('api')->plainTextToken;
 
-            // Pass 2: dispatch CompanyRegistered here (after this closure returns
-            // and the transaction commits) so the verification email is only sent
-            // for a company that actually persisted.
-
             return new RegisteredCompany(
                 company: $company,
                 owner: $owner,
                 token: $token,
             );
         });
+
+        // The transaction has committed — the company and owner are durably
+        // saved. Only now do we announce it, so the verification email can never
+        // be sent for a registration that rolled back. The listener runs
+        // synchronously and issues the owner's first verification code.
+        CompanyRegistered::dispatch($registered->owner);
+
+        return $registered;
     }
 
     /**

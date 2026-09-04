@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\Feature\Auth;
 
 use App\Domain\Identity\Models\User;
+use App\Mail\EmailVerificationCodeMail;
 use App\Shared\Enums\RoleName;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 /**
@@ -95,6 +97,24 @@ final class RegisterCompanyTest extends TestCase
         $this->assertTrue($owner->hasRole(RoleName::CompanyOwner->value));
 
         $this->assertDatabaseCount('personal_access_tokens', 1);
+    }
+
+    public function test_it_sends_a_verification_code_to_the_new_owner(): void
+    {
+        Mail::fake();
+
+        $this->postJson('/api/v1/register', $this->validPayload())->assertCreated();
+
+        // Registration committed → CompanyRegistered fired → the listener ran →
+        // IssueEmailVerificationCode mailed the owner their code.
+        Mail::assertSent(EmailVerificationCodeMail::class, function (EmailVerificationCodeMail $mail): bool {
+            return $mail->hasTo('ada@technova.test');
+        });
+
+        // Exactly one code hash was persisted for the owner.
+        $owner = User::where('email', 'ada@technova.test')->first();
+        $this->assertDatabaseHas('email_verification_tokens', ['user_id' => $owner->id]);
+        $this->assertDatabaseCount('email_verification_tokens', 1);
     }
 
     public function test_it_ignores_privilege_fields_in_the_request_body(): void
