@@ -8,7 +8,7 @@ use App\Domain\Company\DTOs\RegisterCompanyData;
 use App\Domain\Company\DTOs\RegisteredCompany;
 use App\Domain\Company\Repositories\CompanyRepositoryInterface;
 use App\Domain\Identity\Repositories\UserRepositoryInterface;
-use App\Events\CompanyRegistered;
+use App\Domain\Company\Events\CompanyRegistered;
 use App\Shared\Enums\RoleName;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Events;
+namespace App\Domain\Company\Events;
 
 use App\Domain\Identity\Models\User;
 use Illuminate\Foundation\Events\Dispatchable;
