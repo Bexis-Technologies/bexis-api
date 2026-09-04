@@ -1,0 +1,27 @@
+@baseUrl = http://localhost:8000/api/v1
+
+### Register a new company + owner   (click "Send Request" just above this line)
+# @name register
+POST {{baseUrl}}/register
+Content-Type: application/json
+Accept: application/json
+
+{
+  "company_name": "Novaji",
+  "name": "Ada Novaji",
+  "email": "ada@novaji.test",
+  "password": "password123",
+  "password_confirmation": "password123",
+  "industry": "Software",
+  "size": "11-50",
+  "country": "NG",
+  "job_title": "Founder"
+}
+
+### Capture the token from the register response, then reuse it
+@token = {{register.response.body.$.data.token}}
+
+### Example of hitting a protected route later (once we build one)
+GET {{baseUrl}}/user
+Authorization: Bearer {{token}}
+Accept: application/json
