@@ -58,6 +58,11 @@ class User extends Authenticatable
         return $this->hasMany(EmailVerificationToken::class);
     }
 
+    public function passwordResetTokens(): HasMany
+    {
+        return $this->hasMany(PasswordResetToken::class);
+    }
+
     /**
      * Invitations this user has sent out (Owner/Admin inviting their team).
      */

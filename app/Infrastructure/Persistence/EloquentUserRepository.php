@@ -23,4 +23,9 @@ final class EloquentUserRepository implements UserRepositoryInterface
         // hashed by the User model's `password => 'hashed'` cast on save.
         return $company->users()->create($attributes);
     }
+
+    public function findByEmail(string $email): ?User
+    {
+        return User::query()->where('email', $email)->first();
+    }
 }

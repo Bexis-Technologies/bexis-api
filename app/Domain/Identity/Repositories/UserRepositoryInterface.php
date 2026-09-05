@@ -25,4 +25,13 @@ interface UserRepositoryInterface
      * @param  array<string, mixed>  $attributes
      */
     public function createForCompany(Company $company, array $attributes): User;
+
+    /**
+     * Find a user by email address, or null if none exists.
+     *
+     * Used by the password-reset flow, which starts from an email address and
+     * must treat "no such user" as an ordinary, silent outcome — never an error
+     * that would reveal whether the address is registered.
+     */
+    public function findByEmail(string $email): ?User;
 }
