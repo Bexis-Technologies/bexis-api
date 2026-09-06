@@ -8,12 +8,12 @@ Content-Type: application/json
 Accept: application/json
 
 {
-  "company_name": "Novaji Introserve",
-  "name": "scape Novaji",
-  "email": "scapeamelia@gmail.com",
+  "company_name": "SQI Enterprises",
+  "name": "scape SQI",
+  "email": "sqienterprises@gmail.com",
   "password": "password123",
   "password_confirmation": "password123",
-  "industry": "Software",
+  "industry": "Technology",
   "size": "11-50",
   "country": "NG",
   "job_title": "Founder"
@@ -68,12 +68,12 @@ Accept: application/json
 
 ### 2. Verify — needs the Bearer token (#1) + the code (from the log). Expect 200.
 POST {{baseUrl}}/email/verify
-Authorization: Bearer 8|O2NPVPiTM9wtCA2XgOTPK0VtaLVeVt0w7gYhKC382024c1fe
+Authorization: Bearer 9|o3iPgvC11291H2NYCA6IbHGZNvkzA6DkgSE5NOGa1be113b0
 Content-Type: application/json
 Accept: application/json
 
 {
-  "code": "917625"
+  "code": "040008"
 }
 
 ### 3. Resend a fresh code — writes a NEW code to the log. Expect 200.
@@ -199,4 +199,16 @@ Accept: application/json
   "token": "434757dab6bdc83c751cc712301b032ae0e031306f7d718b8e3549f7fbce870f",
   "password": "newpassword123",
   "password_confirmation": "newpassword123"
+}
+
+### Waitlist
+POST {{baseUrl}}/waitlist
+Content-Type: application/json
+Accept: application/json
+
+{
+  "type": "employer",
+  "name": "Pappy J",
+  "email": "iampappyj16@gmail.com",
+  "company": "Bexis"
 }
