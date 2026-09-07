@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+
 namespace App\Shared\Enums;
 
 /**
@@ -91,7 +92,7 @@ enum RoleName: string
                 Permission::ApplicantsManage,
                 Permission::InterviewsSchedule,
 
-               //the founder can reset the password of any user in the company.
+                // the founder can reset the password of any user in the company.
             ],
 
             self::HrManager => [

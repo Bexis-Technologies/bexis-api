@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Listeners;
 
-use App\Domain\Identity\Actions\IssueEmailVerificationCode;
 use App\Domain\Company\Events\CompanyRegistered;
+use App\Domain\Identity\Actions\IssueEmailVerificationCode;
 
 /**
  * When a company is registered, issue the owner's first email-verification code.

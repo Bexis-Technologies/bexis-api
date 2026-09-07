@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+
 namespace App\Shared\Enums;
 
 /**
@@ -14,7 +15,7 @@ namespace App\Shared\Enums;
  * does to their own account may change this value.
  */
 
-/*the status will be functional in the logic, this is just the states*/
+/* the status will be functional in the logic, this is just the states */
 enum CompanyStatus: string
 {
     /** Signed up; waiting on a Super Admin to verify the business. */

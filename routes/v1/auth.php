@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\V1\ForgotPasswordController;
+use App\Http\Controllers\Api\V1\JoinWaitlistController;
 use App\Http\Controllers\Api\V1\RegisterCompanyController;
 use App\Http\Controllers\Api\V1\ResendVerificationCodeController;
 use App\Http\Controllers\Api\V1\ResetPasswordController;
@@ -48,4 +49,9 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::post('/email/resend', ResendVerificationCodeController::class)
         ->middleware('throttle:1,1')
         ->name('email.resend');
+
 });
+
+Route::post('/waitlist', JoinWaitlistController::class)
+    ->middleware('throttle:5,1') // 5 requests per minute, keyed by IP for guests
+    ->name('waitlist.join');
