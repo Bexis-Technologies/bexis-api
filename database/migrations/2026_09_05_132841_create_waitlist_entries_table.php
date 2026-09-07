@@ -1,11 +1,11 @@
 <?php
+
 declare(strict_types=1);
 
 use app\Shared\Enums\WaitlistType;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
-
 
 /**
  * Stores public "join the waitlist" signups — pre-launch marketing capture,
@@ -25,7 +25,7 @@ return new class extends Migration
         Schema::create('waitlist_entries', function (Blueprint $table): void {
             $table->id();
             $table->string('type');                           // WaitlistType: job_seeker | employer
-            $table->string('name');     
+            $table->string('name');
             $table->string('email')->unique();              // dedupe key
             $table->string('company')->nullable();         // only for employers
             $table->timestamp('confirmation_sent_at')->nullable();  // null until the user clicks the email link

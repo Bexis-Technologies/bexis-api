@@ -16,12 +16,11 @@ use Spatie\Permission\Models\Role;
  */
 class UserFactory extends Factory
 {
-
     /**
      * The name of the factory's corresponding model.
      */
     protected $model = User::class;
-    
+
     /**
      * The current password being used by the factory.
      */

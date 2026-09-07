@@ -68,7 +68,7 @@ Accept: application/json
 
 ### 2. Verify — needs the Bearer token (#1) + the code (from the log). Expect 200.
 POST {{baseUrl}}/email/verify
-Authorization: Bearer 9|o3iPgvC11291H2NYCA6IbHGZNvkzA6DkgSE5NOGa1be113b0
+Authorization: Bearer {{ token }}
 Content-Type: application/json
 Accept: application/json
 

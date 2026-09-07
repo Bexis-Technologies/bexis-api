@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\Response;
  * POST /api/v1/waitlist — public.
  *
  * Validates the signup, hands the DTO to the Action (which stores the entry and
- * sends the Mailgun confirmation), and returns a generic success. Repeat submits
+ * sends the confirmation), and returns a generic success. Repeat submits
  * are idempotent, so this always looks the same to the caller.
  */
 final class JoinWaitlistController extends Controller
@@ -30,7 +30,7 @@ final class JoinWaitlistController extends Controller
 
         return ApiResponse::success(
             null,
-            "Thanks, " . $request->toDto()->name . ". We'll reach out to " . $request->toDto()->email . " when it's your turn.",
+            "You're on the list. We'll email you when we launch.",
             Response::HTTP_CREATED,
         );
     }

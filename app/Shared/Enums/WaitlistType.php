@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+
 namespace App\Shared\Enums;
 
 /**
@@ -9,7 +10,6 @@ namespace App\Shared\Enums;
  * "I'm looking for a job" → JobSeeker; "I'm hiring" → Employer. The Employer
  * path additionally captures a company name; JobSeeker does not.
  */
-
 enum WaitlistType: string
 {
     case JobSeeker = 'job_seeker';

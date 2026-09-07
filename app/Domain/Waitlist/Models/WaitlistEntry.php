@@ -5,15 +5,14 @@ declare(strict_types=1);
 namespace App\Domain\Waitlist\Models;
 
 use App\Shared\Enums\WaitlistType;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * A single public waitlist signup. Deliberately simple — no relationships, no
  * secrets. The `type` column is cast to the WaitlistType enum so the rest of the
  * app works with a typed value, not a raw string.
  */
-
 #[
     Fillable([
         'type',
@@ -35,5 +34,4 @@ class WaitlistEntry extends Model
             'confirmation_sent_at' => 'datetime',
         ];
     }
-    
 }
