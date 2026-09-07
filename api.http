@@ -101,3 +101,102 @@ Accept: application/json
   "code": "123456"
 }
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Bexis — Forgot / Reset Password: manual end-to-end test
+#
+# Both endpoints are PUBLIC (no Bearer token — the user forgot their password).
+#
+# HOW TO USE
+#   1. Make sure a user exists (register one above, or use a seeded email).
+#   2. Run request #6 (Forgot). Always returns 200, even for unknown emails.
+#   3. Open storage/logs/laravel.log, find the newest "Reset your Bexis password"
+#      email. Copy the token — it's the value after `token=` in the reset URL:
+#         http://localhost:3000/reset-password?token=THIS_LONG_HEX&email=...
+#      Paste it into @resetToken below.
+#   4. Run request #7 (Reset). Expect 200. The password is now changed and every
+#      existing API token for that user is revoked.
+#
+# NOTE: a reset link is single-use and expires in 60 minutes. Requesting a new
+#       link (re-running #6) silently invalidates the previous one.
+# ─────────────────────────────────────────────────────────────────────────────
+
+@resetEmail = ada@technovaaa.test
+@resetToken = PASTE_TOKEN_FROM_laravel.log
+
+### 6. Forgot password (public) — writes a reset link to the log. Always 200.
+POST {{baseUrl}}/password/forgot
+Content-Type: application/json
+Accept: application/json
+
+{
+  "email": "{{resetEmail}}"
+}
+
+### 7. Reset password — needs the email + the token from the log. Expect 200.
+POST {{baseUrl}}/password/reset
+Content-Type: application/json
+Accept: application/json
+
+{
+  "email": "{{resetEmail}}",
+  "token": "{{resetToken}}",
+  "password": "brand-new-password",
+  "password_confirmation": "brand-new-password"
+}
+
+### 8. (Enumeration-safety check) Unknown email → still 200, but NOTHING is sent.
+POST {{baseUrl}}/password/forgot
+Content-Type: application/json
+Accept: application/json
+
+{
+  "email": "nobody-here@technova.test"
+}
+
+### 9. (Error case) Wrong / expired token → 422, success:false.
+POST {{baseUrl}}/password/reset
+Content-Type: application/json
+Accept: application/json
+
+{
+  "email": "{{resetEmail}}",
+  "token": "a-totally-wrong-token",
+  "password": "brand-new-password",
+  "password_confirmation": "brand-new-password"
+}
+
+### 10. (Validation case) Passwords don't match → 422 with a `password` field error.
+POST {{baseUrl}}/password/reset
+Content-Type: application/json
+Accept: application/json
+
+{
+  "email": "{{resetEmail}}",
+  "token": "{{resetToken}}",
+  "password": "brand-new-password",
+  "password_confirmation": "does-not-match"
+}
+
+
+### forgotten password flow
+POST {{baseUrl}}/password/forgot
+Content-Type: application/json
+Accept: application/json
+
+{
+  "email": "ada@technova.test"
+}
+
+
+### Reset password using the token from the email
+POST {{baseUrl}}/password/reset
+Content-Type: application/json
+Accept: application/json
+
+{
+  "email": "ada@technova.test",
+  "token": "434757dab6bdc83c751cc712301b032ae0e031306f7d718b8e3549f7fbce870f",
+  "password": "newpassword123",
+  "password_confirmation": "newpassword123"
+}
