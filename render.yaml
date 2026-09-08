@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: bexis-api
+    runtime: docker
+    repo: https://github.com/Bexis-Technologies/bexis-api
+    branch: master
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_URL
+        value: https://api.bexis.app
+      - key: DB_CONNECTION
+        value: postgres
+      - key: LOG_CHANNEL
+        value: stderr
+    healthCheckPath: /up
+    autoDeploy: true
