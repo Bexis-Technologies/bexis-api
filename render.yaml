@@ -13,7 +13,7 @@ services:
       - key: APP_URL
         value: https://api.bexis.app
       - key: DB_CONNECTION
-        value: sqlite
+        value: postgres
       - key: LOG_CHANNEL
         value: stderr
     healthCheckPath: /up
