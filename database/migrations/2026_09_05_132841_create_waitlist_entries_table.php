@@ -24,7 +24,7 @@ return new class extends Migration
     {
         Schema::create('waitlist_entries', function (Blueprint $table): void {
             $table->id();
-            $table->string('type');                           // WaitlistType: job_seeker | employer
+            $table->string('type');                           // WaitlistType: Candidate | employer
             $table->string('name');
             $table->string('email')->unique();              // dedupe key
             $table->string('company')->nullable();         // only for employers
