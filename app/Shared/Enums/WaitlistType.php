@@ -12,13 +12,13 @@ namespace App\Shared\Enums;
  */
 enum WaitlistType: string
 {
-    case JobSeeker = 'job_seeker';
+    case Candidate = 'candidate';
     case Employer = 'employer';
 
     public function label(): string
     {
         return match ($this) {
-            self::JobSeeker => "I'm looking for a job",
+            self::Candidate => "I'm looking for a job",
             self::Employer => "I'm hiring",
         };
     }

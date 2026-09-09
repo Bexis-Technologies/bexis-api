@@ -207,8 +207,20 @@ Content-Type: application/json
 Accept: application/json
 
 {
-  "type": "employer",
+  "type": "candidate",
   "name": "Pappy J",
   "email": "iampappyj16@gmail.com",
   "company": "Bexis"
+}
+
+### Waitlist
+POST https://api.bexis.app/api/v1/waitlist
+Content-Type: application/json
+Accept: application/json
+
+{
+  "type": "job_seeker",
+  "name": "Big Jay",
+  "email": "Doyinn0@gmail.com",
+  "company": ""
 }
