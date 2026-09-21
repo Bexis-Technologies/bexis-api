@@ -6,6 +6,7 @@ namespace Database\Seeders;
 
 use App\Domain\Identity\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
 
@@ -26,8 +27,11 @@ class AdminSeeder extends Seeder
             ]
         );
 
-        // forceFill bypasses the 'hashed' cast to guarantee correct hashing
-        $user->forceFill(['password' => Hash::make($password)])->save();
+        // Bypass the 'hashed' cast entirely — write the hash directly
+        DB::table('users')
+            ->where('id', $user->id)
+            ->update(['password' => Hash::make($password)]);
+
         $user->assignRole('super_admin');
     }
 }
