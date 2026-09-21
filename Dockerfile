@@ -13,8 +13,9 @@ COPY . .
 
 RUN composer install --no-dev --optimize-autoloader --no-interaction
 RUN php artisan key:generate --force || true
+RUN php artisan route:clear && php artisan config:clear && php artisan view:clear
 RUN php artisan filament:assets --force || true
 
 EXPOSE 8000
 
-CMD php artisan migrate --force && php artisan db:seed --force --class=AdminSeeder && php artisan serve --host=0.0.0.0 --port=8000
+CMD php artisan migrate --force && php artisan db:seed --force --class=AdminSeeder && php artisan serve --host=0.0.0.0 --port=${PORT:-8000}
