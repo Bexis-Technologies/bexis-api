@@ -13,7 +13,9 @@ services:
       - key: APP_URL
         value: https://api.bexis.app
       - key: DB_CONNECTION
-        value: postgres
+        value: pgsql
+      - key: SESSION_DRIVER
+        value: file
       - key: LOG_CHANNEL
         value: stderr
     healthCheckPath: /up
