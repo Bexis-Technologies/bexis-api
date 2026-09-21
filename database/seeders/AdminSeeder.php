@@ -6,8 +6,6 @@ namespace Database\Seeders;
 
 use App\Domain\Identity\Models\User;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
 
 class AdminSeeder extends Seeder
@@ -19,18 +17,15 @@ class AdminSeeder extends Seeder
 
         Role::findOrCreate('super_admin', 'web');
 
-        $user = User::firstOrCreate(
-            ['email' => $email],
-            [
-                'name' => 'Bexis Admin',
-                'email_verified_at' => now(),
-            ]
-        );
+        // Delete any existing user with this email to start fresh
+        User::where('email', $email)->delete();
 
-        // Bypass the 'hashed' cast entirely — write the hash directly
-        DB::table('users')
-            ->where('id', $user->id)
-            ->update(['password' => Hash::make($password)]);
+        $user = User::create([
+            'name' => 'Bexis Admin',
+            'email' => $email,
+            'password' => $password,
+            'email_verified_at' => now(),
+        ]);
 
         $user->assignRole('super_admin');
     }
