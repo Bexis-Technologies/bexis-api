@@ -23,13 +23,17 @@ class AdminSeeder extends Seeder
 
         Role::findOrCreate('super_admin', 'web');
 
-        User::firstOrCreate(
+        $user = User::firstOrCreate(
             ['email' => $email],
             [
                 'name' => 'Bexis Admin',
-                'password' => bcrypt($password),
+                'password' => $password,
                 'email_verified_at' => now(),
             ]
-        )->assignRole('super_admin');
+        );
+
+        // Always update password in case it changed via env var
+        $user->update(['password' => $password]);
+        $user->assignRole('super_admin');
     }
 }
