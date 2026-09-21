@@ -6,16 +6,11 @@ namespace Database\Seeders;
 
 use App\Domain\Identity\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
 
 class AdminSeeder extends Seeder
 {
-    /**
-     * Create a default super admin for the Filament panel.
-     *
-     * Uses findOrCreate to be idempotent — safe to re-run on every deploy.
-     * Password is set via env so it's not hardcoded in source.
-     */
     public function run(): void
     {
         $email = env('ADMIN_EMAIL', 'hello.bexis@gmail.com');
@@ -27,13 +22,12 @@ class AdminSeeder extends Seeder
             ['email' => $email],
             [
                 'name' => 'Bexis Admin',
-                'password' => $password,
                 'email_verified_at' => now(),
             ]
         );
 
-        // Always update password in case it changed via env var
-        $user->update(['password' => $password]);
+        // forceFill bypasses the 'hashed' cast to guarantee correct hashing
+        $user->forceFill(['password' => Hash::make($password)])->save();
         $user->assignRole('super_admin');
     }
 }
