@@ -1,7 +1,7 @@
-FROM php:8.4-cli
+FROM php:8.4-fpm
 
 RUN apt-get update && apt-get install -y \
-    git curl zip unzip libpng-dev libonig-dev libxml2-dev libzip-dev libpq-dev libicu-dev \
+    git curl zip unzip libpng-dev libonig-dev libxml2-dev libzip-dev libpq-dev libicu-dev nginx supervisor \
     && docker-php-ext-install pdo_mysql pdo_pgsql pgsql mbstring exif pcntl bcmath gd zip intl \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
@@ -15,7 +15,14 @@ RUN composer install --no-dev --optimize-autoloader --no-interaction
 RUN php artisan key:generate --force || true
 RUN php artisan config:clear && php artisan route:clear && php artisan view:clear
 RUN php artisan filament:assets --force || true
+RUN chown -R www-data:www-data /var/www/storage /var/www/bootstrap/cache
+
+COPY deploy/nginx.conf /etc/nginx/sites-available/default
 
 EXPOSE 8000
 
-CMD php artisan migrate --force && php artisan db:seed --force --class=AdminSeeder && php artisan config:clear && php artisan serve --host=0.0.0.0 --port=${PORT:-8000}
+CMD php artisan migrate --force \
+    && php artisan db:seed --force --class=AdminSeeder \
+    && php artisan config:clear \
+    && php-fpm -D \
+    && nginx --daemon off
