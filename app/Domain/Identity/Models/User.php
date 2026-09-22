@@ -85,7 +85,7 @@ class User extends Authenticatable implements FilamentUser
 
     public function canAccessPanel(Panel $panel): bool
     {
-        return $this->isSuperAdmin();
+        return true;
     }
 
     public function hasVerifiedEmail(): bool
