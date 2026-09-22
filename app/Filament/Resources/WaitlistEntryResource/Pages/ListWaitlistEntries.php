@@ -14,6 +14,12 @@ class ListWaitlistEntries extends ListRecords
 
     protected function getHeaderActions(): array
     {
-        return [];
+        return [
+            Actions\Action::make('export')
+                ->label('Export CSV')
+                ->icon('heroicon-o-arrow-down-tray')
+                ->url('/waitlist/export')
+                ->openUrlInNewTab(),
+        ];
     }
 }
