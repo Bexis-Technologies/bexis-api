@@ -6,7 +6,9 @@ namespace App\Filament\Resources;
 
 use App\Domain\Waitlist\Models\WaitlistEntry;
 use App\Filament\Resources\WaitlistEntryResource\Pages;
+use App\Filament\Resources\WaitlistEntryResource\Exports\WaitlistEntryExport;
 use App\Shared\Enums\WaitlistType;
+use Filament\Actions;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
@@ -119,6 +121,8 @@ class WaitlistEntryResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\DeleteBulkAction::make(),
+                Actions\ExportAction::make()
+                    ->exporter(WaitlistEntryExport::class),
             ]);
     }
 
