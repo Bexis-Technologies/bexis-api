@@ -24,11 +24,11 @@ class WaitlistEntryExport extends Exporter
             ExportColumn::make('name'),
             ExportColumn::make('email'),
             ExportColumn::make('type')
-                ->formatStateUsing(fn ($state): string => $state instanceof \BackedEnum ? $state->value : (string) $state),
+                ->state(fn (WaitlistEntry $record): string => $record->getRawOriginal('type')),
             ExportColumn::make('company'),
             ExportColumn::make('created_at')
                 ->label('Signed Up')
-                ->formatStateUsing(fn ($state): string => $state?->format('M j, Y g:i A') ?? ''),
+                ->state(fn (WaitlistEntry $record): string => $record->created_at?->format('M j, Y g:i A') ?? ''),
         ];
     }
 
