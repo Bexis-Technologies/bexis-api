@@ -29,10 +29,17 @@ class AdminSeeder extends Seeder
             ]);
         }
 
-        // Write password hash directly via raw query — avoids all model casts
-        DB::table('users')
-            ->where('id', $user->id)
-            ->update(['password' => Hash::make($password)]);
+        // Hash directly and write via raw query — no model casts involved
+        $hash = Hash::make((string) $password);
+        DB::table('users')->where('id', $user->id)->update([
+            'password' => $hash,
+        ]);
+
+        // Verify immediately
+        $stored = DB::table('users')->where('id', $user->id)->value('password');
+        if (! Hash::check((string) $password, $stored)) {
+            throw new \RuntimeException('Password hash verification failed after write');
+        }
 
         $user->assignRole('super_admin');
     }
