@@ -22,7 +22,7 @@ class WaitlistEntryExport extends Exporter
             ExportColumn::make('company'),
             ExportColumn::make('created_at')
                 ->label('Signed Up')
-                ->dateTime('M j, Y g:i A'),
+                ->formatStateUsing(fn ($state): string => $state?->format('M j, Y g:i A') ?? ''),
         ];
     }
 
