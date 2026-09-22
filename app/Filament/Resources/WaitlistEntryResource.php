@@ -121,6 +121,8 @@ class WaitlistEntryResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\DeleteBulkAction::make(),
+            ])
+            ->headerActions([
                 Actions\ExportAction::make()
                     ->exporter(WaitlistEntryExport::class),
             ]);
