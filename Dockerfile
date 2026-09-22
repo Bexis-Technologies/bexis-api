@@ -20,8 +20,8 @@ RUN cp /var/www/deploy/nginx.conf /etc/nginx/sites-available/default
 
 EXPOSE 10000
 
-CMD php artisan migrate --force \
+CMD php artisan config:clear \
+    && php artisan migrate --force \
     && php artisan db:seed --force --class=AdminSeeder \
-    && php artisan config:clear \
     && php-fpm -D \
     && nginx -g 'daemon off;'
