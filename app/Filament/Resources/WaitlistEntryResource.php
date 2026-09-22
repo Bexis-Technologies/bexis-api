@@ -86,6 +86,33 @@ class WaitlistEntryResource extends Resource
             ->filters([
                 Tables\Filters\SelectFilter::make('type')
                     ->options(WaitlistType::class),
+                Tables\Filters\Filter::make('created_at')
+                    ->form([
+                        Forms\Components\DatePicker::make('created_from')
+                            ->label('From')
+                            ->placeholder('Start date'),
+                        Forms\Components\DatePicker::make('created_until')
+                            ->label('Until')
+                            ->placeholder('End date'),
+                    ])
+                    ->query(function ($query, array $data): void {
+                        $query
+                            ->when($data['created_from'], fn ($q, $date) => $q->where('created_at', '>=', $date))
+                            ->when($data['created_until'], fn ($q, $date) => $q->where('created_at', '<=', $date . ' 23:59:59'));
+                    })
+                    ->columns(2),
+                Tables\Filters\Filter::make('today')
+                    ->label('Today')
+                    ->query(fn ($query) => $query->whereDate('created_at', today()))
+                    ->toggle(),
+                Tables\Filters\Filter::make('this_week')
+                    ->label('This Week')
+                    ->query(fn ($query) => $query->whereBetween('created_at', [now()->startOfWeek(), now()->endOfWeek()]))
+                    ->toggle(),
+                Tables\Filters\Filter::make('this_month')
+                    ->label('This Month')
+                    ->query(fn ($query) => $query->whereMonth('created_at', now()->month)->whereYear('created_at', now()->year))
+                    ->toggle(),
             ])
             ->actions([
                 Tables\Actions\DeleteAction::make(),
