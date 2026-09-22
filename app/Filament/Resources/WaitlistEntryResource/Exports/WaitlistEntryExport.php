@@ -23,7 +23,8 @@ class WaitlistEntryExport extends Exporter
         return [
             ExportColumn::make('name'),
             ExportColumn::make('email'),
-            ExportColumn::make('type'),
+            ExportColumn::make('type')
+                ->formatStateUsing(fn ($state): string => $state instanceof \BackedEnum ? $state->value : (string) $state),
             ExportColumn::make('company'),
             ExportColumn::make('created_at')
                 ->label('Signed Up')
