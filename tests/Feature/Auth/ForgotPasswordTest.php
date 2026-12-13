@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Auth;
 
-use App\Domain\Identity\Models\PasswordResetToken;
-use App\Domain\Identity\Models\User;
-use App\Mail\PasswordResetLinkMail;
+use App\Modules\Identity\Models\PasswordResetToken;
+use App\Modules\Identity\Models\User;
+use App\Modules\Notifications\Mail\PasswordResetLinkMail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;

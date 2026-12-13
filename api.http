@@ -8,9 +8,9 @@ Content-Type: application/json
 Accept: application/json
 
 {
-  "company_name": "SQI Enterprises",
-  "name": "scape SQI",
-  "email": "sqienterprises@gmail.com",
+  "company_name": "Example Co",
+  "name": "Example Owner",
+  "email": "owner@example.test",
   "password": "password123",
   "password_confirmation": "password123",
   "industry": "Technology",
@@ -196,7 +196,7 @@ Accept: application/json
 
 {
   "email": "ada@technova.test",
-  "token": "434757dab6bdc83c751cc712301b032ae0e031306f7d718b8e3549f7fbce870f",
+  "token": "PASTE_RESET_TOKEN_FROM_laravel.log",
   "password": "newpassword123",
   "password_confirmation": "newpassword123"
 }
@@ -208,8 +208,8 @@ Accept: application/json
 
 {
   "type": "candidate",
-  "name": "Pappy J",
-  "email": "iampappyj16@gmail.com",
+  "name": "Example Candidate",
+  "email": "candidate@example.test",
   "company": "Bexis"
 }
 
@@ -219,8 +219,8 @@ Content-Type: application/json
 Accept: application/json
 
 {
-  "type": "job_seeker",
-  "name": "Big Jay",
-  "email": "Doyinn0@gmail.com",
+  "type": "employer",
+  "name": "Example Employer",
+  "email": "employer@example.test",
   "company": ""
 }

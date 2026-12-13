@@ -8,7 +8,6 @@ use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
-use Filament\Navigation\NavigationGroup;
 use Filament\Pages;
 use Filament\Panel;
 use Filament\PanelProvider;
@@ -26,7 +25,11 @@ class AdminPanelProvider extends PanelProvider
 {
     public function panel(Panel $panel): Panel
     {
-        URL::forceScheme('https');
+        // TLS is terminated by the platform in production. Forcing it locally
+        // breaks http://localhost redirects and asset URLs.
+        if (app()->isProduction()) {
+            URL::forceScheme('https');
+        }
 
         return $panel
             ->default()
@@ -37,6 +40,7 @@ class AdminPanelProvider extends PanelProvider
                 'primary' => Color::hex('#472AF8'),
             ])
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\Filament\\Resources')
+            ->discoverResources(in: app_path('Modules/Waitlist/Filament/Resources'), for: 'App\\Modules\\Waitlist\\Filament\\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\Filament\\Pages')
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
             ->pages([

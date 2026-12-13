@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Auth;
 
-use App\Domain\Identity\Models\User;
-use App\Mail\EmailVerificationCodeMail;
-use App\Shared\Enums\RoleName;
+use App\Modules\Identity\Enums\RoleName;
+use App\Modules\Identity\Models\User;
+use App\Modules\Notifications\Contracts\NotificationSender;
+use App\Modules\Notifications\Contracts\Recipient;
+use App\Modules\Notifications\Mail\EmailVerificationCodeMail;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\Mailable;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use RuntimeException;
 use Tests\TestCase;
 
 /**
@@ -188,12 +193,41 @@ final class RegisterCompanyTest extends TestCase
 
     public function test_it_rate_limits_after_five_attempts_per_minute(): void
     {
-        // throttle:5,1 runs in middleware, ahead of validation — so even invalid
+        // throttle:5,1 runs in middleware, ahead of validation - so even invalid
         // bodies count against the limit. The sixth request is rejected with 429.
         for ($i = 0; $i < 5; $i++) {
             $this->postJson('/api/v1/register', [])->assertStatus(422);
         }
 
         $this->postJson('/api/v1/register', [])->assertStatus(429);
+    }
+
+    public function test_it_still_registers_when_the_verification_email_transport_fails(): void
+    {
+        // The account is committed before the listener sends the email. A
+        // transport outage must not turn a successful registration into a 500;
+        // the failure is logged and the resend endpoint stays available.
+        Log::spy();
+
+        $this->app->bind(NotificationSender::class, fn (): NotificationSender => new class implements NotificationSender
+        {
+            public function send(Recipient $recipient, Mailable $mailable): void
+            {
+                throw new RuntimeException('SMTP transport unavailable');
+            }
+        });
+
+        $this->postJson('/api/v1/register', $this->validPayload())
+            ->assertCreated()
+            ->assertJsonPath('success', true);
+
+        $owner = User::where('email', 'ada@technova.test')->first();
+        $this->assertNotNull($owner);
+
+        // The code was persisted before the send failed, so the user can still
+        // verify once mail is restored.
+        $this->assertDatabaseHas('email_verification_tokens', ['user_id' => $owner->id]);
+
+        Log::shouldHaveReceived('error')->once();
     }
 }

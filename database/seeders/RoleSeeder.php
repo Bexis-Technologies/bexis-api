@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
-use App\Shared\Enums\Permission as PermissionEnum;
-use App\Shared\Enums\RoleName;
+use App\Modules\Identity\Enums\Permission as PermissionEnum;
+use App\Modules\Identity\Enums\RoleName;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;

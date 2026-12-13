@@ -15,7 +15,7 @@ services:
       - key: DB_CONNECTION
         value: pgsql
       - key: SESSION_DRIVER
-        value: file
+        value: database
       - key: LOG_CHANNEL
         value: stderr
     healthCheckPath: /up

@@ -5,6 +5,7 @@ use App\Shared\Exceptions\EmailAlreadyVerifiedException;
 use App\Shared\Exceptions\InvalidResetTokenException;
 use App\Shared\Exceptions\InvalidVerificationCodeException;
 use App\Shared\Exceptions\NotFoundException;
+use App\Shared\Exceptions\TooManyVerificationAttemptsException;
 use App\Shared\Exceptions\UnauthorizedException;
 use App\Shared\Http\ApiResponse;
 use App\Shared\Http\Middleware\ForceJsonResponse;
@@ -35,6 +36,7 @@ return Application::configure(basePath: dirname(__DIR__))
                     $e instanceof InvalidVerificationCodeException => 422,
                     $e instanceof EmailAlreadyVerifiedException => 422,
                     $e instanceof InvalidResetTokenException => 422,
+                    $e instanceof TooManyVerificationAttemptsException => 429,
                     default => 500,
                 };
 
