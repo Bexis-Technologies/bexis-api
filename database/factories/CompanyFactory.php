@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Database\Factories;
 
-use App\Domain\Company\Models\Company;
-use App\Shared\Enums\CompanySize;
-use App\Shared\Enums\CompanyStatus;
+use App\Modules\Company\Enums\CompanySize;
+use App\Modules\Company\Enums\CompanyStatus;
+use App\Modules\Company\Models\Company;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Str;
 
@@ -16,7 +16,7 @@ use Illuminate\Support\Str;
 class CompanyFactory extends Factory
 {
     /**
-     * Company lives under App\Domain, so the parent Factory cannot guess the
+     * Company lives under App\Modules, so the parent Factory cannot guess the
      * model from the factory's name (it would look for App\Models\Company).
      * Bind it explicitly. This is the factory-side half of the link;
      * Company::newFactory() is the model-side half.
