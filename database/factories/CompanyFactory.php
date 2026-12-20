@@ -46,6 +46,14 @@ class CompanyFactory extends Factory
         ];
     }
 
+    public function pending(): static
+    {
+        return $this->state(fn () => [
+            'status' => CompanyStatus::Pending,
+            'verified_at' => null,
+        ]);
+    }
+
     /**
      * A company the Super Admin has verified — the precondition for most
      * tenant-scoped tests.
@@ -55,6 +63,22 @@ class CompanyFactory extends Factory
         return $this->state(fn () => [
             'status' => CompanyStatus::Active,
             'verified_at' => now(),
+        ]);
+    }
+
+    public function suspended(): static
+    {
+        return $this->state(fn () => [
+            'status' => CompanyStatus::Suspended,
+            'verified_at' => now(),
+        ]);
+    }
+
+    public function rejected(): static
+    {
+        return $this->state(fn () => [
+            'status' => CompanyStatus::Rejected,
+            'verified_at' => null,
         ]);
     }
 

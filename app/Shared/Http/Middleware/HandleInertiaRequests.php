@@ -50,8 +50,10 @@ final class HandleInertiaRequests extends Middleware
             'id' => $user->id,
             'name' => $user->name,
             'email' => $user->email,
+            'company_id' => $user->company_id,
             'email_verified' => $user->hasVerifiedEmail(),
-            'roles' => $user->getRoleNames()->all(),
+            'roles' => $user->getRoleNames()->values()->all(),
+            'permissions' => $user->getAllPermissions()->pluck('name')->values()->all(),
         ];
     }
 }

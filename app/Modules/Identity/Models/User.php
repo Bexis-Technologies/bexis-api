@@ -33,7 +33,13 @@ use Spatie\Permission\Traits\HasRoles;
  * `oauth_provider_id` is also hidden so it never leaks in a JSON response.
  */
 #[Fillable(['name', 'email', 'password', 'job_title', 'avatar_url'])]
-#[Hidden(['password', 'remember_token', 'oauth_provider_id'])]
+#[Hidden([
+    'password',
+    'remember_token',
+    'oauth_provider_id',
+    'two_factor_secret',
+    'two_factor_recovery_codes',
+])]
 class User extends Authenticatable implements FilamentUser, Recipient
 {
     /** @use HasFactory<UserFactory> */
@@ -76,6 +82,31 @@ class User extends Authenticatable implements FilamentUser, Recipient
     public function isSuperAdmin(): bool
     {
         return $this->hasRole(RoleName::SuperAdmin->value);
+    }
+
+    public function isCandidate(): bool
+    {
+        return $this->hasRole(RoleName::Candidate->value);
+    }
+
+    public function isCompanyOwner(): bool
+    {
+        return $this->hasRole(RoleName::CompanyOwner->value);
+    }
+
+    /**
+     * Whether this user belongs to a company tenant as company staff (never
+     * SuperAdmin and never Candidate).
+     */
+    public function isCompanyMember(): bool
+    {
+        if ($this->isSuperAdmin() || $this->isCandidate() || $this->company_id === null) {
+            return false;
+        }
+
+        return $this->hasAnyRole(
+            array_map(static fn (RoleName $role): string => $role->value, RoleName::companyRoles())
+        );
     }
 
     public function canAccessPanel(Panel $panel): bool

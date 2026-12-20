@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Providers;
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Policies\UserPolicy;
 use App\Modules\Identity\Repositories\EloquentEmailVerificationTokenRepository;
 use App\Modules\Identity\Repositories\EloquentPasswordResetTokenRepository;
 use App\Modules\Identity\Repositories\EloquentUserRepository;
@@ -33,6 +34,8 @@ final class IdentityServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        Gate::policy(User::class, UserPolicy::class);
+
         Gate::define(
             'access-admin-panel',
             static fn (User $user): bool => $user->isSuperAdmin(),
