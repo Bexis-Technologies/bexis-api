@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Company\Http\Middleware\EnsureCompanyCanOperate;
+use App\Modules\Identity\Http\Middleware\EnsureUserHasRole;
 use App\Shared\Exceptions\AppException;
 use App\Shared\Exceptions\EmailAlreadyVerifiedException;
 use App\Shared\Exceptions\InvalidResetTokenException;
@@ -14,8 +15,8 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Spatie\Permission\Exceptions\UnauthorizedException as SpatieUnauthorizedException;
 use Spatie\Permission\Middleware\PermissionMiddleware;
-use Spatie\Permission\Middleware\RoleMiddleware;
 use Spatie\Permission\Middleware\RoleOrPermissionMiddleware;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -31,7 +32,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->alias([
-            'role' => RoleMiddleware::class,
+            'role' => EnsureUserHasRole::class,
             'permission' => PermissionMiddleware::class,
             'role_or_permission' => RoleOrPermissionMiddleware::class,
             'company.active' => EnsureCompanyCanOperate::class,
@@ -52,6 +53,13 @@ return Application::configure(basePath: dirname(__DIR__))
                 };
 
                 return ApiResponse::error($e->getUserMessage(), $status);
+            }
+        });
+
+        // Render Spatie role/permission denials with the standard ApiResponse envelope
+        $exceptions->render(function (SpatieUnauthorizedException $e, Request $request) {
+            if ($request->expectsJson()) {
+                return ApiResponse::error($e->getMessage(), $e->getStatusCode());
             }
         });
     })->create();

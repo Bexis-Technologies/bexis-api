@@ -6,6 +6,7 @@ namespace Tests\Feature\Company;
 
 use App\Modules\Company\Models\Company;
 use App\Modules\Identity\Enums\Permission;
+use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Identity\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -15,8 +16,9 @@ use Tests\TestCase;
 
 /**
  * Verifies the `company.active` middleware (EnsureCompanyCanOperate) and Spatie
- * middleware aliases, confirming operational recruitment checks stay separate
- * from onboarding, verification, dashboard, and account-management flows.
+ * middleware aliases (`role:`, `permission:`, `role_or_permission:`), including
+ * SuperAdmin consistency, roleless rejection, unauthenticated behaviour, and
+ * standard ApiResponse JSON error envelopes.
  */
 final class EnsureCompanyCanOperateTest extends TestCase
 {
@@ -28,11 +30,29 @@ final class EnsureCompanyCanOperateTest extends TestCase
 
         $this->seed(RoleSeeder::class);
 
-        Route::middleware(['web', 'auth', 'company.active'])
+        Route::middleware(['web', 'company.active'])
             ->get('/_test/company-operational', static fn () => response('ok', 200));
+
+        Route::middleware(['api', 'company.active'])
+            ->get('/api/_test/company-operational', static fn () => response()->json(['success' => true]));
 
         Route::middleware(['api', 'auth:sanctum', 'company.active', 'permission:'.Permission::JobsPublish->value])
             ->post('/api/_test/jobs/publish', static fn () => response()->json(['success' => true]));
+
+        Route::middleware(['api', 'auth:sanctum', 'role:'.RoleName::CompanyOwner->value])
+            ->post('/api/_test/founder-only', static fn () => response()->json(['success' => true]));
+
+        Route::middleware(['api', 'auth:sanctum', 'role_or_permission:'.RoleName::Administrator->value.'|'.Permission::JobsPublish->value])
+            ->post('/api/_test/admin-or-publisher', static fn () => response()->json(['success' => true]));
+    }
+
+    public function test_unauthenticated_requests_preserve_standard_login_redirect_and_401_json(): void
+    {
+        $this->get('/_test/company-operational')
+            ->assertRedirect(route('login'));
+
+        $this->getJson('/api/_test/company-operational')
+            ->assertUnauthorized();
     }
 
     public function test_active_company_member_passes_operational_guard(): void
@@ -68,42 +88,95 @@ final class EnsureCompanyCanOperateTest extends TestCase
             Sanctum::actingAs($owner);
             $this->postJson('/api/_test/jobs/publish')
                 ->assertForbidden()
-                ->assertJsonPath('success', false);
+                ->assertJsonPath('success', false)
+                ->assertJsonStructure(['success', 'message']);
         }
     }
 
-    public function test_candidate_is_blocked_on_company_operational_routes(): void
+    public function test_candidate_and_roleless_users_are_blocked_even_with_active_company_id(): void
     {
+        $activeCompany = Company::factory()->active()->create();
+
         $candidate = User::factory()->candidate()->create();
+        $misconfiguredCandidate = User::factory()->candidate()->create(['company_id' => $activeCompany->id]);
+        $rolelessWithActiveCompany = User::factory()->create(['company_id' => $activeCompany->id]);
 
-        $this->actingAs($candidate)
-            ->get('/_test/company-operational')
-            ->assertForbidden();
+        foreach ([$candidate, $misconfiguredCandidate, $rolelessWithActiveCompany] as $user) {
+            $this->actingAs($user)
+                ->get('/_test/company-operational')
+                ->assertForbidden();
 
-        Sanctum::actingAs($candidate);
-        $this->postJson('/api/_test/jobs/publish')
-            ->assertForbidden()
-            ->assertJsonPath('success', false);
+            Sanctum::actingAs($user);
+            $this->getJson('/api/_test/company-operational')
+                ->assertForbidden()
+                ->assertJsonPath('success', false)
+                ->assertJsonStructure(['success', 'message']);
+        }
     }
 
-    public function test_super_admin_bypasses_company_operational_guard(): void
+    public function test_super_admin_bypasses_company_operational_and_all_spatie_middleware_consistently(): void
     {
         $superAdmin = User::factory()->superAdmin()->create();
 
         $this->actingAs($superAdmin)
             ->get('/_test/company-operational')
             ->assertOk();
+
+        Sanctum::actingAs($superAdmin);
+
+        $this->postJson('/api/_test/jobs/publish')
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->postJson('/api/_test/founder-only')
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->postJson('/api/_test/admin-or-publisher')
+            ->assertOk()
+            ->assertJsonPath('success', true);
     }
 
-    public function test_permission_middleware_alias_enforces_role_permissions(): void
+    public function test_spatie_middleware_enforces_checks_and_returns_standard_api_error_envelope(): void
     {
         $company = Company::factory()->active()->create();
+        $founder = User::factory()->owner()->create(['company_id' => $company->id]);
+        $admin = User::factory()->administrator()->create(['company_id' => $company->id]);
+        $hrManager = User::factory()->hrManager()->create(['company_id' => $company->id]);
         $recruiter = User::factory()->recruiter()->create(['company_id' => $company->id]);
+        $candidate = User::factory()->candidate()->create();
 
-        // Recruiter belongs to an Active company but lacks `jobs.publish`.
+        // `permission:` — Recruiter lacks `jobs.publish` -> 403 with standard ApiResponse envelope.
         Sanctum::actingAs($recruiter);
         $this->postJson('/api/_test/jobs/publish')
-            ->assertForbidden();
+            ->assertForbidden()
+            ->assertJsonPath('success', false)
+            ->assertJsonStructure(['success', 'message']);
+
+        // `role:` — Founder passes; Recruiter & Candidate receive 403 with standard ApiResponse envelope.
+        Sanctum::actingAs($founder);
+        $this->postJson('/api/_test/founder-only')->assertOk();
+
+        foreach ([$recruiter, $candidate] as $user) {
+            Sanctum::actingAs($user);
+            $this->postJson('/api/_test/founder-only')
+                ->assertForbidden()
+                ->assertJsonPath('success', false)
+                ->assertJsonStructure(['success', 'message']);
+        }
+
+        // `role_or_permission:` — Administrator (by role) and HR Manager (by permission) pass; Recruiter denied.
+        Sanctum::actingAs($admin);
+        $this->postJson('/api/_test/admin-or-publisher')->assertOk();
+
+        Sanctum::actingAs($hrManager);
+        $this->postJson('/api/_test/admin-or-publisher')->assertOk();
+
+        Sanctum::actingAs($recruiter);
+        $this->postJson('/api/_test/admin-or-publisher')
+            ->assertForbidden()
+            ->assertJsonPath('success', false)
+            ->assertJsonStructure(['success', 'message']);
     }
 
     public function test_pending_company_retains_access_to_dashboard_onboarding_verification_and_billing_policies(): void

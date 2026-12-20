@@ -108,7 +108,7 @@ final class RoleSeederTest extends TestCase
         $this->assertFalse($recruiter->hasPermissionTo(PermissionEnum::ApplicantsManage->value));
         $this->assertFalse($recruiter->hasPermissionTo(PermissionEnum::HiresDecide->value));
 
-        // 4. Administrator can view applicants, but cannot review, manage stages, or make hiring decisions.
+        // 4. Administrator can view applicants, but cannot review, manage stages, make hiring decisions, or touch assessments/evidence/interviews/job writes.
         $this->assertTrue($admin->hasPermissionTo(PermissionEnum::CompanyUpdate->value));
         $this->assertTrue($admin->hasPermissionTo(PermissionEnum::CompanySettings->value));
         $this->assertTrue($admin->hasPermissionTo(PermissionEnum::ApplicantsView->value));
@@ -116,8 +116,18 @@ final class RoleSeederTest extends TestCase
         $this->assertFalse($admin->hasPermissionTo(PermissionEnum::ApplicantsManage->value));
         $this->assertFalse($admin->hasPermissionTo(PermissionEnum::HiresRecommend->value));
         $this->assertFalse($admin->hasPermissionTo(PermissionEnum::HiresDecide->value));
+        $this->assertFalse($admin->hasPermissionTo(PermissionEnum::AssessmentsView->value));
+        $this->assertFalse($admin->hasPermissionTo(PermissionEnum::EvidenceView->value));
+        $this->assertFalse($admin->hasPermissionTo(PermissionEnum::InterviewsView->value));
+        $this->assertFalse($admin->hasPermissionTo(PermissionEnum::JobsCreate->value));
+        $this->assertFalse($admin->hasPermissionTo(PermissionEnum::JobsUpdateDraft->value));
 
-        // 5. Candidate has strictly self-scoped candidate.* permissions and zero company permissions.
+        // 5. Additional Recruiter negative boundaries.
+        $this->assertFalse($recruiter->hasPermissionTo(PermissionEnum::AssessmentsManage->value));
+        $this->assertFalse($recruiter->hasPermissionTo(PermissionEnum::CompanyIntelligenceUpdate->value));
+        $this->assertFalse($recruiter->hasPermissionTo(PermissionEnum::TeamInviteRecruiter->value));
+
+        // 6. Candidate has strictly self-scoped candidate.* permissions and zero company permissions.
         $candidatePermissions = $candidate->permissions()->pluck('name')->all();
         $this->assertNotEmpty($candidatePermissions);
         foreach ($candidatePermissions as $permission) {
@@ -125,6 +135,14 @@ final class RoleSeederTest extends TestCase
         }
         $this->assertFalse($candidate->hasPermissionTo(PermissionEnum::CompanyView->value));
         $this->assertFalse($founder->hasPermissionTo(PermissionEnum::CandidateProfileView->value));
+
+        // 7. Independent exact counts for all 6 roles (catches accidental additions/removals in RoleName::permissions()).
+        $this->assertCount(34, $founder->permissions);
+        $this->assertCount(14, $admin->permissions);
+        $this->assertCount(24, $hrManager->permissions);
+        $this->assertCount(16, $recruiter->permissions);
+        $this->assertCount(9, $candidate->permissions);
+        $this->assertCount(43, Permission::query()->get());
     }
 
     public function test_invitable_roles_exclude_super_admin_company_owner_and_candidate(): void

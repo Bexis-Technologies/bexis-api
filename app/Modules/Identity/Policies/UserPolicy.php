@@ -10,9 +10,14 @@ use App\Modules\Identity\Models\User;
 
 /**
  * Authorisation for user records (self-access, candidate isolation, and
- * company team administration with Founder protection).
+ * company team administration with Founder & Administrator governance).
  *
  * Super Admins bypass policy checks via Gate::before in IdentityServiceProvider.
+ * IMPORTANT (Domain Invariant Boundary): Because Gate::before intentionally
+ * short-circuits policies for SuperAdmin, business invariants such as
+ * preserving at least one CompanyOwner per company and forbidding assigning
+ * Candidate/SuperAdmin roles to company staff MUST ALSO be enforced inside the
+ * team-management Actions when those Actions are implemented.
  *
  * Ordinary profile updates (`update`) are strictly self-scoped; security-sensitive
  * attributes (`company_id`, `email_verified_at`, `oauth_provider*`) are excluded
@@ -47,15 +52,18 @@ final class UserPolicy
     /**
      * Assigning or changing a company colleague's role.
      *
+     * Requires an explicit destination RoleName (fail-closed — never authorizes
+     * a role change when the target role is unknown or omitted).
+     *
      * Safeguards:
      * - Same company only; never applies to Candidates or Super Admins.
      * - Requires `team.roles.assign`.
-     * - Founder protection: non-owners (e.g. Administrator) may never modify
-     *   a CompanyOwner or assign CompanyOwner / Administrator / SuperAdmin.
+     * - Founder & Administrator governance: only a CompanyOwner may modify a
+     *   CompanyOwner or Administrator, or assign Administrator / CompanyOwner.
      * - Last-owner protection: the final CompanyOwner of a company cannot be
      *   demoted to a non-owner role.
      */
-    public function assignRole(User $actor, User $target, ?RoleName $newRole = null): bool
+    public function assignRole(User $actor, User $target, RoleName $newRole): bool
     {
         if (! $this->inSameCompanyTeam($actor, $target)) {
             return false;
@@ -74,9 +82,13 @@ final class UserPolicy
                 return false;
             }
 
-            if ($newRole !== null && $newRole !== RoleName::CompanyOwner && $this->isLastCompanyOwner($target)) {
+            if ($newRole !== RoleName::CompanyOwner && $this->isLastCompanyOwner($target)) {
                 return false;
             }
+        }
+
+        if ($this->isAdministrator($target) && ! $actor->isCompanyOwner()) {
+            return false;
         }
 
         if ($newRole === RoleName::CompanyOwner) {
@@ -89,7 +101,7 @@ final class UserPolicy
                 && $actor->checkPermissionTo(Permission::TeamInviteAdministrator->value);
         }
 
-        if ($newRole !== null && ! $actor->isCompanyOwner()) {
+        if (! $actor->isCompanyOwner()) {
             return in_array($newRole, RoleName::assignableByNonOwner(), true);
         }
 
@@ -99,11 +111,18 @@ final class UserPolicy
     /**
      * Removing a member from a company.
      *
-     * Founder protection: non-owners cannot remove a CompanyOwner, and the last
-     * remaining CompanyOwner of a company cannot be removed.
+     * Safeguards:
+     * - Prevents unsafe self-removal (leaving/closing an account is a separate flow).
+     * - Founder & Administrator governance: only a CompanyOwner may remove a
+     *   CompanyOwner or Administrator.
+     * - Last-owner protection: the final CompanyOwner of a company cannot be removed.
      */
     public function removeMember(User $actor, User $target): bool
     {
+        if ($actor->getKey() === $target->getKey()) {
+            return false;
+        }
+
         if (! $this->inSameCompanyTeam($actor, $target)) {
             return false;
         }
@@ -122,13 +141,18 @@ final class UserPolicy
             }
         }
 
+        if ($this->isAdministrator($target) && ! $actor->isCompanyOwner()) {
+            return false;
+        }
+
         return true;
     }
 
     /**
      * Triggering an administrative password reset for a company member.
      *
-     * Founder protection: non-owners cannot reset a CompanyOwner's password.
+     * Founder & Administrator governance: only a CompanyOwner may reset a
+     * CompanyOwner's or Administrator's password.
      */
     public function resetMemberPassword(User $actor, User $target): bool
     {
@@ -140,11 +164,16 @@ final class UserPolicy
             return false;
         }
 
-        if ($target->isCompanyOwner() && ! $actor->isCompanyOwner()) {
+        if (($target->isCompanyOwner() || $this->isAdministrator($target)) && ! $actor->isCompanyOwner()) {
             return false;
         }
 
         return true;
+    }
+
+    private function isAdministrator(User $user): bool
+    {
+        return $user->hasRole(RoleName::Administrator->value);
     }
 
     private function inSameCompanyTeam(User $actor, User $target): bool

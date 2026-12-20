@@ -33,7 +33,13 @@ use Spatie\Permission\Traits\HasRoles;
  * `oauth_provider_id` is also hidden so it never leaks in a JSON response.
  */
 #[Fillable(['name', 'email', 'password', 'job_title', 'avatar_url'])]
-#[Hidden(['password', 'remember_token', 'oauth_provider_id'])]
+#[Hidden([
+    'password',
+    'remember_token',
+    'oauth_provider_id',
+    'two_factor_secret',
+    'two_factor_recovery_codes',
+])]
 class User extends Authenticatable implements FilamentUser, Recipient
 {
     /** @use HasFactory<UserFactory> */
