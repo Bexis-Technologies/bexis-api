@@ -24,7 +24,7 @@ export default function AppLayout({ user, children }: AppLayoutProps) {
                     </Link>
 
                     <div className="flex items-center gap-4 text-sm">
-                        <span className="text-slate-600">{user.name}</span>
+                        <span className="text-slate-600">{user.name ?? user.email}</span>
                         <Link
                             href="/logout"
                             method="post"

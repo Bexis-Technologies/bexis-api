@@ -14,7 +14,8 @@ use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 /**
- * End-to-end coverage for the Inertia + session-auth foundation.
+ * End-to-end coverage for the Inertia + session-auth foundation and role-aware
+ * portal entry points.
  *
  * These routes are web-only and deliberately separate from the /api/v1
  * contract, which keeps using Sanctum bearer tokens.
@@ -22,6 +23,13 @@ use Tests\TestCase;
 final class InertiaAppTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(RoleSeeder::class);
+    }
 
     public function test_a_guest_sees_the_login_page(): void
     {
@@ -39,34 +47,38 @@ final class InertiaAppTest extends TestCase
             ->assertRedirect(route('login'));
     }
 
-    public function test_the_root_url_redirects_a_signed_in_user_to_the_dashboard(): void
+    public function test_the_root_url_redirects_signed_in_users_to_their_role_portal(): void
     {
-        $user = User::factory()->create();
+        $company = Company::factory()->active()->create();
+        $employer = User::factory()->owner()->create(['company_id' => $company->id]);
+        $candidate = User::factory()->candidate()->create();
+        $superAdmin = User::factory()->superAdmin()->create();
 
-        $this->actingAs($user)
-            ->get('/')
-            ->assertRedirect(route('dashboard'));
+        $this->actingAs($employer)->get('/')->assertRedirect(route('employer.dashboard'));
+        $this->actingAs($candidate)->get('/')->assertRedirect(route('candidate.dashboard'));
+        $this->actingAs($superAdmin)->get('/')->assertRedirect('/admin');
     }
 
     public function test_a_user_can_sign_in_with_a_session(): void
     {
-        $user = User::factory()->create();
+        $company = Company::factory()->active()->create();
+        $user = User::factory()->owner()->create(['company_id' => $company->id]);
 
         $this->post('/login', [
             'email' => $user->email,
             'password' => 'password',
-        ])->assertRedirect(route('dashboard'));
+        ])->assertRedirect(route('employer.dashboard'));
 
         $this->assertAuthenticatedAs($user);
     }
 
     public function test_invalid_credentials_are_rejected_without_signing_in(): void
     {
-        $user = User::factory()->create();
+        $candidate = User::factory()->candidate()->create();
 
         $this->from('/login')
             ->post('/login', [
-                'email' => $user->email,
+                'email' => $candidate->email,
                 'password' => 'not-the-password',
             ])
             ->assertRedirect('/login')
@@ -75,24 +87,23 @@ final class InertiaAppTest extends TestCase
         $this->assertGuest();
     }
 
-    public function test_the_dashboard_requires_authentication(): void
+    public function test_the_dashboards_require_authentication(): void
     {
-        $this->get('/dashboard')
-            ->assertRedirect(route('login'));
+        $this->get('/dashboard')->assertRedirect(route('login'));
+        $this->get('/candidate/dashboard')->assertRedirect(route('login'));
+        $this->get('/employer/dashboard')->assertRedirect(route('login'));
     }
 
-    public function test_a_signed_in_user_sees_the_dashboard_with_their_company(): void
+    public function test_a_signed_in_employer_sees_the_employer_dashboard_with_their_company(): void
     {
-        $this->seed(RoleSeeder::class);
-
         $company = Company::factory()->active()->create();
         $user = User::factory()->owner()->create(['company_id' => $company->id]);
 
         $this->actingAs($user)
-            ->get('/dashboard')
+            ->get('/employer/dashboard')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('Dashboard')
+                ->component('Employer/Dashboard')
                 ->where('auth.user.email', $user->email)
                 ->where('auth.user.company_id', $company->id)
                 ->where('auth.user.roles', [RoleName::CompanyOwner->value])
@@ -107,30 +118,27 @@ final class InertiaAppTest extends TestCase
             );
     }
 
-    public function test_a_signed_in_candidate_receives_null_company_and_only_candidate_permissions(): void
+    public function test_a_signed_in_candidate_sees_the_candidate_dashboard_with_only_candidate_permissions(): void
     {
-        $this->seed(RoleSeeder::class);
-
         $candidate = User::factory()->candidate()->create();
 
         $this->actingAs($candidate)
-            ->get('/dashboard')
+            ->get('/candidate/dashboard')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('Dashboard')
+                ->component('Candidate/Dashboard')
                 ->where('auth.user.company_id', null)
                 ->where('auth.user.roles', [RoleName::Candidate->value])
                 ->where('auth.user.permissions', fn ($permissions) => collect($permissions)->contains(Permission::CandidateProfileView->value)
                     && ! collect($permissions)->contains(Permission::CompanyView->value))
-                ->where('company', null)
             );
     }
 
     public function test_a_user_can_sign_out(): void
     {
-        $user = User::factory()->create();
+        $candidate = User::factory()->candidate()->create();
 
-        $this->actingAs($user)
+        $this->actingAs($candidate)
             ->post('/logout')
             ->assertRedirect(route('login'));
 

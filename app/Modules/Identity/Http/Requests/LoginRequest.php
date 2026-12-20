@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Http\Requests;
 
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Repositories\UserRepositoryInterface;
+use App\Modules\Identity\Support\PortalRedirectResolver;
 use Illuminate\Auth\Events\Lockout;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
@@ -15,14 +19,24 @@ use Illuminate\Validation\ValidationException;
  * Validates and performs a session (web guard) login.
  *
  * This is Inertia-only. The API keeps using Sanctum bearer tokens; no API
- * login endpoint is introduced. Throttling lives here so the login form has
- * the same brute-force protection as the public API routes.
+ * login endpoint is introduced. Credentials and account eligibility are both
+ * verified before calling login(), so rejected accounts never establish a
+ * session or fire Laravel's Login event.
  */
 final class LoginRequest extends FormRequest
 {
     public function authorize(): bool
     {
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('email'))) {
+            $this->merge([
+                'email' => Str::lower(trim($this->input('email'))),
+            ]);
+        }
     }
 
     /**
@@ -40,11 +54,23 @@ final class LoginRequest extends FormRequest
     /**
      * @throws ValidationException
      */
-    public function authenticate(): void
-    {
+    public function authenticate(
+        PortalRedirectResolver $redirects,
+        UserRepositoryInterface $users,
+    ): User {
         $this->ensureIsNotRateLimited();
 
-        if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
+        $credentials = [
+            'email' => (string) $this->string('email'),
+            'password' => (string) $this->string('password'),
+        ];
+
+        /** @var SessionGuard $guard */
+        $guard = Auth::guard('web');
+        $provider = $guard->getProvider();
+        $user = $users->findByEmail($credentials['email']);
+
+        if (! $user instanceof User || ! $provider->validateCredentials($user, $credentials)) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
@@ -52,7 +78,22 @@ final class LoginRequest extends FormRequest
             ]);
         }
 
+        $rejectionReason = $redirects->rejectionReason($user);
+
+        if ($rejectionReason !== null) {
+            RateLimiter::hit($this->throttleKey());
+
+            throw ValidationException::withMessages([
+                'email' => $rejectionReason,
+            ]);
+        }
+
+        $provider->rehashPasswordIfRequired($user, $credentials);
+
         RateLimiter::clear($this->throttleKey());
+        $guard->login($user, $this->boolean('remember'));
+
+        return $user;
     }
 
     /**

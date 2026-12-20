@@ -6,6 +6,7 @@ namespace App\Modules\Identity\Repositories;
 
 use App\Modules\Company\Models\Company;
 use App\Modules\Identity\Models\User;
+use Illuminate\Support\Str;
 
 /**
  * Eloquent-backed implementation of the user persistence contract.
@@ -23,8 +24,20 @@ final class EloquentUserRepository implements UserRepositoryInterface
         return $company->users()->create($attributes);
     }
 
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    public function createCandidate(array $attributes): User
+    {
+        // `company_id` is excluded from User::$fillable, so creating directly
+        // guarantees candidate accounts always persist with company_id = null.
+        return User::query()->create($attributes);
+    }
+
     public function findByEmail(string $email): ?User
     {
-        return User::query()->where('email', $email)->first();
+        return User::query()
+            ->whereRaw('LOWER(email) = ?', [Str::lower(trim($email))])
+            ->first();
     }
 }

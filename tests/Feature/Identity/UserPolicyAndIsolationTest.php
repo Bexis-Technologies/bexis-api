@@ -285,9 +285,13 @@ final class UserPolicyAndIsolationTest extends TestCase
         $this->assertTrue($companyB->canOperate());
         $this->assertSame([$memberA->id], User::query()->forCompany($companyA)->pluck('id')->all());
 
-        // Dashboard endpoint does not leak candidate or other-tenant records to SuperAdmin.
+        // Dashboard dispatch sends SuperAdmin to /admin, and portal pages do not leak candidate or other-tenant records.
         $this->actingAs($superAdmin)
             ->get('/dashboard')
+            ->assertRedirect('/admin');
+
+        $this->actingAs($superAdmin)
+            ->get('/employer/dashboard')
             ->assertOk()
             ->assertDontSee($candidate->email)
             ->assertDontSee($memberA->email);

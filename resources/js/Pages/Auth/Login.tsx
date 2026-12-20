@@ -1,8 +1,9 @@
-import { Head, useForm } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import InputError from '../../Components/InputError';
 import PrimaryButton from '../../Components/PrimaryButton';
 import GuestLayout from '../../Layouts/GuestLayout';
+import type { SharedProps } from '../../types';
 
 interface LoginForm {
     email: string;
@@ -10,11 +11,12 @@ interface LoginForm {
     remember: boolean;
 }
 
-interface LoginProps {
+interface LoginProps extends SharedProps {
     status?: string | null;
 }
 
 export default function Login({ status }: LoginProps) {
+    const { flash } = usePage<LoginProps>().props;
     const { data, setData, post, processing, errors, reset } = useForm<LoginForm>({
         email: '',
         password: '',
@@ -36,6 +38,12 @@ export default function Login({ status }: LoginProps) {
             {status ? (
                 <div className="mb-4 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
                     {status}
+                </div>
+            ) : null}
+
+            {flash.error ? (
+                <div className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+                    {flash.error}
                 </div>
             ) : null}
 
@@ -91,6 +99,13 @@ export default function Login({ status }: LoginProps) {
                     {processing ? 'Signing in…' : 'Sign in'}
                 </PrimaryButton>
             </form>
+
+            <p className="mt-4 text-center text-sm text-slate-600">
+                New to Bexis?{' '}
+                <Link href="/register" className="font-medium text-indigo-600 hover:text-indigo-500">
+                    Create an account
+                </Link>
+            </p>
         </GuestLayout>
     );
 }
