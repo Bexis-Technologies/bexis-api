@@ -23,6 +23,16 @@ final class EloquentUserRepository implements UserRepositoryInterface
         return $company->users()->create($attributes);
     }
 
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    public function createCandidate(array $attributes): User
+    {
+        // `company_id` is excluded from User::$fillable, so creating directly
+        // guarantees candidate accounts always persist with company_id = null.
+        return User::query()->create($attributes);
+    }
+
     public function findByEmail(string $email): ?User
     {
         return User::query()->where('email', $email)->first();

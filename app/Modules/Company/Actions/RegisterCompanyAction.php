@@ -31,9 +31,9 @@ final class RegisterCompanyAction
         private readonly UserRepositoryInterface $users,
     ) {}
 
-    public function execute(RegisterCompanyData $data): RegisteredCompany
+    public function execute(RegisterCompanyData $data, bool $issueApiToken = true): RegisteredCompany
     {
-        $registered = DB::transaction(function () use ($data): RegisteredCompany {
+        $registered = DB::transaction(function () use ($data, $issueApiToken): RegisteredCompany {
             $slug = $this->generateUniqueSlug($data->companyName);
 
             $company = $this->companies->create([
@@ -54,7 +54,7 @@ final class RegisterCompanyAction
             // Privilege is assigned by the server, never taken from the request.
             $owner->assignRole(RoleName::CompanyOwner->value);
 
-            $token = $owner->createToken('api')->plainTextToken;
+            $token = $issueApiToken ? $owner->createToken('api')->plainTextToken : '';
 
             return new RegisteredCompany(
                 company: $company,

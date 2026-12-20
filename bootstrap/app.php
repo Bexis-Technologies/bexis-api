@@ -1,7 +1,10 @@
 <?php
 
 use App\Modules\Company\Http\Middleware\EnsureCompanyCanOperate;
+use App\Modules\Identity\Http\Middleware\EnsurePortalAccess;
 use App\Modules\Identity\Http\Middleware\EnsureUserHasRole;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\PortalRedirectResolver;
 use App\Shared\Exceptions\AppException;
 use App\Shared\Exceptions\EmailAlreadyVerifiedException;
 use App\Shared\Exceptions\InvalidResetTokenException;
@@ -36,7 +39,18 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => PermissionMiddleware::class,
             'role_or_permission' => RoleOrPermissionMiddleware::class,
             'company.active' => EnsureCompanyCanOperate::class,
+            'portal' => EnsurePortalAccess::class,
         ]);
+
+        $middleware->redirectUsersTo(static function (Request $request): string {
+            $user = $request->user();
+
+            if ($user instanceof User) {
+                return app(PortalRedirectResolver::class)->homeUrl($user) ?? route('dashboard');
+            }
+
+            return route('dashboard');
+        });
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Render AppExceptions as structured JSON

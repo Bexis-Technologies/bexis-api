@@ -27,6 +27,13 @@ interface UserRepositoryInterface
     public function createForCompany(Company $company, array $attributes): User;
 
     /**
+     * Create a company-less Candidate user (`company_id = null`).
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function createCandidate(array $attributes): User;
+
+    /**
      * Find a user by email address, or null if none exists.
      *
      * Used by the password-reset flow, which starts from an email address and

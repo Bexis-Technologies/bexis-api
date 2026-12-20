@@ -5,32 +5,40 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\PortalRedirectResolver;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
-use Inertia\Response;
+use Illuminate\Support\Facades\Auth;
 
 /**
- * Placeholder application dashboard.
+ * Role-aware dashboard dispatcher (`/dashboard`).
  *
- * This exists to prove the Inertia + session-auth integration works. It is not
- * a product dashboard; the feature teams replace the React page (and later this
- * controller's props) with real content.
+ * Sends authenticated users to their designated portal (Candidate, Employer,
+ * or Filament Admin for SuperAdmin). Unsupported or inactive accounts are
+ * signed out and returned to the login screen.
  */
 final class DashboardController extends Controller
 {
-    public function __invoke(Request $request): Response
+    public function __construct(
+        private readonly PortalRedirectResolver $redirects,
+    ) {}
+
+    public function __invoke(Request $request): RedirectResponse
     {
         /** @var User $user */
         $user = $request->user();
-        $company = $user->company;
+        $destination = $this->redirects->homeUrl($user);
 
-        return Inertia::render('Dashboard', [
-            'company' => $company === null ? null : [
-                'name' => $company->name,
-                'status' => $company->status->value,
-                'status_label' => $company->status->label(),
-                'is_verified' => $company->isVerified(),
-            ],
-        ]);
+        if ($destination !== null) {
+            return redirect()->to($destination);
+        }
+
+        $reason = $this->redirects->rejectionReason($user) ?? 'Your account cannot access this dashboard.';
+
+        Auth::guard('web')->logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect()->route('login')->with('error', $reason);
     }
 }

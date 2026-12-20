@@ -184,9 +184,13 @@ final class EnsureCompanyCanOperateTest extends TestCase
         $pendingCompany = Company::factory()->pending()->create();
         $owner = User::factory()->owner()->unverified()->create(['company_id' => $pendingCompany->id]);
 
-        // Dashboard remains accessible for Pending companies.
+        // Dashboard & Employer portal remain accessible for Pending companies.
         $this->actingAs($owner)
             ->get('/dashboard')
+            ->assertRedirect(route('employer.dashboard'));
+
+        $this->actingAs($owner)
+            ->get('/employer/dashboard')
             ->assertOk();
 
         // Onboarding, profile, settings, and billing policies remain separate from operational status.
