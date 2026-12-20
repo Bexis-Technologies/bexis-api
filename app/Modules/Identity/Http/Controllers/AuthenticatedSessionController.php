@@ -6,7 +6,7 @@ namespace App\Modules\Identity\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Identity\Http\Requests\LoginRequest;
-use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Repositories\UserRepositoryInterface;
 use App\Modules\Identity\Support\PortalRedirectResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,6 +26,7 @@ final class AuthenticatedSessionController extends Controller
 {
     public function __construct(
         private readonly PortalRedirectResolver $redirects,
+        private readonly UserRepositoryInterface $users,
     ) {}
 
     public function create(): Response
@@ -40,27 +41,7 @@ final class AuthenticatedSessionController extends Controller
      */
     public function store(LoginRequest $request): RedirectResponse
     {
-        $request->authenticate();
-
-        $user = Auth::guard('web')->user();
-
-        if (! $user instanceof User) {
-            throw ValidationException::withMessages([
-                'email' => __('auth.failed'),
-            ]);
-        }
-
-        $rejectionReason = $this->redirects->rejectionReason($user);
-
-        if ($rejectionReason !== null) {
-            Auth::guard('web')->logout();
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
-
-            throw ValidationException::withMessages([
-                'email' => $rejectionReason,
-            ]);
-        }
+        $user = $request->authenticate($this->redirects, $this->users);
 
         $request->session()->regenerate();
 

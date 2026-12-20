@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Support;
 
 use App\Modules\Company\Enums\CompanyStatus;
+use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Identity\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 /**
  * Single source of truth for portal eligibility, portal access checks, and
- * role-aware post-authentication redirect destinations.
+ * safe role-aware post-authentication redirect destinations.
  *
  * Keeps Candidate, Employer, and SuperAdmin routing logic in one place so
  * controllers, route closures, and middleware never duplicate role checks.
@@ -32,8 +33,12 @@ final class PortalRedirectResolver
             return null;
         }
 
+        $hasCompanyRole = $user->hasAnyRole(
+            array_map(static fn (RoleName $role): string => $role->value, RoleName::companyRoles())
+        );
+
         if ($user->isCandidate()) {
-            if ($user->company_id !== null) {
+            if ($user->company_id !== null || $hasCompanyRole) {
                 return 'Your account configuration is invalid. Please contact support.';
             }
 
@@ -105,41 +110,121 @@ final class PortalRedirectResolver
     }
 
     /**
-     * Redirects to a previously intended URL only if it belongs to a portal the
-     * user is permitted to access; otherwise redirects to their role dashboard.
+     * Redirects to a previously intended URL only if it validates as a safe
+     * local path within a portal the user is permitted to access; otherwise
+     * redirects to their role dashboard. Never redirects to an untrusted raw URL.
      */
     public function intendedRedirect(Request $request, User $user): RedirectResponse
     {
         $fallback = $this->homeUrl($user) ?? route('login');
         $intended = $request->session()->pull('url.intended');
 
-        if (is_string($intended) && $this->isIntendedUrlAllowedForUser($intended, $user)) {
-            return redirect()->to($intended);
-        }
+        $safeDestination = is_string($intended)
+            ? $this->extractSafeLocalDestination($request, $intended, $user)
+            : null;
 
-        return redirect()->to($fallback);
+        return redirect()->to($safeDestination ?? $fallback);
     }
 
-    private function isIntendedUrlAllowedForUser(string $url, User $user): bool
+    private function extractSafeLocalDestination(Request $request, string $url, User $user): ?string
     {
-        if ($user->isSuperAdmin()) {
+        if ($url === '' || str_starts_with($url, '//') || preg_match('/[\x00-\x1F\x7F\\\\]/', $url) === 1) {
+            return null;
+        }
+
+        $parts = parse_url($url);
+
+        if (! is_array($parts)) {
+            return null;
+        }
+
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return null;
+        }
+
+        if (isset($parts['scheme'])) {
+            $scheme = strtolower($parts['scheme']);
+
+            if (! in_array($scheme, ['http', 'https'], true) || ! isset($parts['host'])) {
+                return null;
+            }
+        }
+
+        if (isset($parts['host'])) {
+            if (strtolower($parts['host']) !== strtolower($request->getHost())) {
+                return null;
+            }
+
+            if (isset($parts['port']) && (int) $parts['port'] !== (int) $request->getPort()) {
+                return null;
+            }
+        } elseif (! str_starts_with($url, '/')) {
+            return null;
+        }
+
+        $path = $parts['path'] ?? '';
+
+        if ($path === '' || ! str_starts_with($path, '/') || str_contains($path, '//')) {
+            return null;
+        }
+
+        if ($this->hasUnsafePathSegments($path)) {
+            return null;
+        }
+
+        if (! $this->isPathAllowedForUser($path, $user)) {
+            return null;
+        }
+
+        $query = isset($parts['query']) && $parts['query'] !== '' ? '?'.$parts['query'] : '';
+
+        return $path.$query;
+    }
+
+    private function hasUnsafePathSegments(string $path): bool
+    {
+        $decoded = rawurldecode($path);
+
+        if (str_contains($decoded, '//') || preg_match('/[\x00-\x1F\x7F\\\\]/', $decoded) === 1) {
             return true;
         }
 
-        $path = '/'.ltrim((string) parse_url($url, PHP_URL_PATH), '/');
+        foreach ([$path, $decoded] as $candidate) {
+            foreach (explode('/', $candidate) as $segment) {
+                if ($segment === '.' || $segment === '..') {
+                    return true;
+                }
+            }
+        }
 
-        if (str_starts_with($path, '/admin')) {
+        return false;
+    }
+
+    private function isPathAllowedForUser(string $path, User $user): bool
+    {
+        if ($user->isSuperAdmin()) {
+            return $this->matchesPathPrefix($path, '/admin')
+                || $this->matchesPathPrefix($path, '/candidate')
+                || $this->matchesPathPrefix($path, '/employer');
+        }
+
+        if ($this->matchesPathPrefix($path, '/admin')) {
             return false;
         }
 
         if ($user->isCandidate()) {
-            return str_starts_with($path, '/candidate');
+            return $this->matchesPathPrefix($path, '/candidate');
         }
 
         if ($user->isCompanyMember()) {
-            return str_starts_with($path, '/employer');
+            return $this->matchesPathPrefix($path, '/employer');
         }
 
         return false;
+    }
+
+    private function matchesPathPrefix(string $path, string $prefix): bool
+    {
+        return $path === $prefix || str_starts_with($path, $prefix.'/');
     }
 }

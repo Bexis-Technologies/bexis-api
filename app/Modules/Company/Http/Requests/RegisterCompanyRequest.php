@@ -6,7 +6,10 @@ namespace App\Modules\Company\Http\Requests;
 
 use App\Modules\Company\Data\RegisterCompanyData;
 use App\Modules\Company\Enums\CompanySize;
+use App\Modules\Identity\Repositories\UserRepositoryInterface;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 /**
@@ -29,6 +32,15 @@ final class RegisterCompanyRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('email'))) {
+            $this->merge([
+                'email' => Str::lower(trim($this->input('email'))),
+            ]);
+        }
+    }
+
     /**
      * @return array<string, array<int, mixed>>
      */
@@ -37,7 +49,18 @@ final class RegisterCompanyRequest extends FormRequest
         return [
             'company_name' => ['required', 'string', 'max:255'],
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
+            'email' => [
+                'bail',
+                'required',
+                'string',
+                'email',
+                'max:255',
+                static function (string $attribute, mixed $value, Closure $fail): void {
+                    if (is_string($value) && app(UserRepositoryInterface::class)->findByEmail($value) !== null) {
+                        $fail(__('validation.unique', ['attribute' => $attribute]));
+                    }
+                },
+            ],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
             'industry' => ['required', 'string', 'max:255'],
             'size' => ['required', 'string', Rule::in(CompanySize::values())],

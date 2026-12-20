@@ -4,14 +4,24 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Auth;
 
+use App\Modules\Company\Actions\RegisterCompanyAction;
+use App\Modules\Company\Data\RegisterCompanyData;
+use App\Modules\Company\Enums\CompanyStatus;
+use App\Modules\Company\Events\CompanyRegistered;
 use App\Modules\Company\Models\Company;
+use App\Modules\Identity\Actions\RegisterCandidateAction;
+use App\Modules\Identity\Data\RegisterCandidateData;
 use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Mail\EmailVerificationCodeMail;
 use Database\Seeders\RoleSeeder;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Inertia\Testing\AssertableInertia as Assert;
+use Spatie\Permission\Exceptions\RoleDoesNotExist;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
@@ -237,28 +247,343 @@ final class SharedAuthenticationTest extends TestCase
             ->assertRedirect(route('employer.dashboard'));
     }
 
-    public function test_login_rejects_inactive_and_unsupported_accounts_without_creating_a_session(): void
+    public function test_login_blocks_external_protocol_relative_malformed_traversal_and_prefix_collision_intended_urls(): void
     {
+        $company = Company::factory()->active()->create();
+        $candidate = User::factory()->candidate()->create();
+        $employer = User::factory()->owner()->create(['company_id' => $company->id]);
+        $superAdmin = User::factory()->superAdmin()->create();
+
+        $maliciousCandidateUrls = [
+            'https://evil.test/candidate/dashboard',
+            'http://evil.test/candidate/dashboard',
+            '//evil.test/candidate/dashboard',
+            'https://localhost@evil.test/candidate/dashboard',
+            'javascript:alert(1)',
+            '/\\evil.test/candidate/dashboard',
+            "/candidate/dashboard\r\nLocation: https://evil.test",
+            '/candidate/../employer/dashboard',
+            '/candidate/%2e%2e/employer/dashboard',
+            '/candidate//dashboard',
+            '/candidate-fake',
+            '/candidate-public/profile',
+            'candidate/dashboard',
+        ];
+
+        foreach ($maliciousCandidateUrls as $url) {
+            $this->withSession(['url.intended' => $url])
+                ->post('/login', ['email' => $candidate->email, 'password' => 'password'])
+                ->assertRedirect(route('candidate.dashboard'));
+            $this->post('/logout');
+        }
+
+        $maliciousEmployerUrls = [
+            'https://evil.test/employer/dashboard',
+            '//evil.test/employer/dashboard',
+            '/employer/../candidate/dashboard',
+            '/employer/%2e%2e/candidate/dashboard',
+            '/employer//dashboard',
+            '/employer-fake',
+        ];
+
+        foreach ($maliciousEmployerUrls as $url) {
+            $this->withSession(['url.intended' => $url])
+                ->post('/login', ['email' => $employer->email, 'password' => 'password'])
+                ->assertRedirect(route('employer.dashboard'));
+            $this->post('/logout');
+        }
+
+        $maliciousSuperAdminUrls = [
+            'https://evil.test/admin',
+            '//evil.test/admin/waitlist-entries',
+            'javascript:alert(1)',
+            '/admin/../logout',
+            '/admin-fake',
+            '/\\evil.test/admin',
+        ];
+
+        foreach ($maliciousSuperAdminUrls as $url) {
+            $this->withSession(['url.intended' => $url])
+                ->post('/login', ['email' => $superAdmin->email, 'password' => 'password'])
+                ->assertRedirect('/admin');
+            $this->post('/logout');
+        }
+    }
+
+    public function test_login_honours_valid_same_portal_intended_urls_with_query_strings(): void
+    {
+        $company = Company::factory()->active()->create();
+        $candidate = User::factory()->candidate()->create();
+        $employer = User::factory()->owner()->create(['company_id' => $company->id]);
+        $superAdmin = User::factory()->superAdmin()->create();
+
+        $this->withSession(['url.intended' => 'http://localhost/candidate/dashboard?tab=profile'])
+            ->post('/login', ['email' => $candidate->email, 'password' => 'password'])
+            ->assertRedirect('/candidate/dashboard?tab=profile');
+        $this->post('/logout');
+
+        $this->withSession(['url.intended' => '/employer/dashboard?view=jobs&status=draft'])
+            ->post('/login', ['email' => $employer->email, 'password' => 'password'])
+            ->assertRedirect('/employer/dashboard?view=jobs&status=draft');
+        $this->post('/logout');
+
+        $this->withSession(['url.intended' => '/admin/waitlist-entries?tableFilters=1'])
+            ->post('/login', ['email' => $superAdmin->email, 'password' => 'password'])
+            ->assertRedirect('/admin/waitlist-entries?tableFilters=1');
+    }
+
+    public function test_login_rejects_inactive_unsupported_and_dual_role_accounts_without_firing_login_event(): void
+    {
+        Event::fake([Login::class]);
+
         $suspendedCompany = Company::factory()->suspended()->create();
         $rejectedCompany = Company::factory()->rejected()->create();
         $activeCompany = Company::factory()->active()->create();
+
+        $dualRoleNullCompany = User::factory()->candidate()->create(['company_id' => null]);
+        $dualRoleNullCompany->assignRole(RoleName::Recruiter->value);
 
         $ineligibleUsers = [
             User::factory()->owner()->create(['company_id' => $suspendedCompany->id]),
             User::factory()->owner()->create(['company_id' => $rejectedCompany->id]),
             User::factory()->create(['company_id' => $activeCompany->id]), // roleless
             User::factory()->owner()->create(['company_id' => null]), // orphaned company role
-            User::factory()->candidate()->create(['company_id' => $activeCompany->id]), // misconfigured candidate
+            User::factory()->candidate()->create(['company_id' => $activeCompany->id]), // candidate with company_id
+            $dualRoleNullCompany, // candidate + company role with company_id = null
         ];
 
         foreach ($ineligibleUsers as $user) {
             $this->from('/login')
-                ->post('/login', ['email' => $user->email, 'password' => 'password'])
+                ->post('/login', ['email' => $user->email, 'password' => 'password', 'remember' => true])
                 ->assertRedirect('/login')
                 ->assertSessionHasErrors('email');
 
             $this->assertGuest();
         }
+
+        Event::assertNotDispatched(Login::class);
+
+        // Eligible user still fires Login event and preserves remember-me behaviour.
+        $eligible = User::factory()->candidate()->create(['remember_token' => null]);
+        $this->post('/login', [
+            'email' => $eligible->email,
+            'password' => 'password',
+            'remember' => true,
+        ])->assertRedirect(route('candidate.dashboard'));
+
+        Event::assertDispatched(Login::class, fn (Login $event): bool => $event->user->getAuthIdentifier() === $eligible->id && $event->remember === true);
+        $this->assertNotNull($eligible->fresh()->remember_token);
+    }
+
+    public function test_dual_role_candidate_is_blocked_from_both_portals_and_signed_out_on_dashboard(): void
+    {
+        $dualRoleUser = User::factory()->candidate()->create(['company_id' => null]);
+        $dualRoleUser->assignRole(RoleName::Recruiter->value);
+
+        $this->actingAs($dualRoleUser)->get('/candidate/dashboard')->assertForbidden();
+        $this->actingAs($dualRoleUser)->get('/employer/dashboard')->assertForbidden();
+
+        $this->actingAs($dualRoleUser)
+            ->get('/dashboard')
+            ->assertRedirect(route('login'))
+            ->assertSessionHas('error');
+
+        $this->assertGuest();
+    }
+
+    public function test_dashboard_signs_out_authenticated_accounts_that_become_suspended_rejected_or_roleless(): void
+    {
+        $company = Company::factory()->active()->create();
+        $owner = User::factory()->owner()->create(['company_id' => $company->id]);
+
+        // Company gets suspended after the user already logged in.
+        $company->forceFill(['status' => CompanyStatus::Suspended])->save();
+
+        $this->actingAs($owner)
+            ->get('/dashboard')
+            ->assertRedirect(route('login'))
+            ->assertSessionHas('error');
+        $this->assertGuest();
+
+        // Company gets rejected.
+        $company->forceFill(['status' => CompanyStatus::Rejected])->save();
+
+        $this->actingAs($owner)
+            ->get('/dashboard')
+            ->assertRedirect(route('login'))
+            ->assertSessionHas('error');
+        $this->assertGuest();
+
+        // User loses their valid role while company is active.
+        $company->forceFill(['status' => CompanyStatus::Active])->save();
+        $owner->syncRoles([]);
+
+        $this->actingAs($owner)
+            ->get('/dashboard')
+            ->assertRedirect(route('login'))
+            ->assertSessionHas('error');
+        $this->assertGuest();
+    }
+
+    public function test_session_id_is_regenerated_on_login_and_both_registration_flows(): void
+    {
+        // Login regenerates session ID.
+        $candidate = User::factory()->candidate()->create();
+        $this->get('/login')->assertOk();
+        $beforeLoginId = session()->getId();
+
+        $this->post('/login', ['email' => $candidate->email, 'password' => 'password'])
+            ->assertRedirect(route('candidate.dashboard'));
+        $this->assertNotSame($beforeLoginId, session()->getId());
+        $this->post('/logout');
+
+        // Candidate registration regenerates session ID.
+        $this->get('/register')->assertOk();
+        $beforeCandidateRegId = session()->getId();
+
+        $this->post('/register/candidate', [
+            'name' => 'Reg Candidate',
+            'email' => 'reg-cand@example.test',
+            'password' => 'password123',
+            'password_confirmation' => 'password123',
+        ])->assertRedirect(route('candidate.dashboard'));
+        $this->assertNotSame($beforeCandidateRegId, session()->getId());
+        $this->post('/logout');
+
+        // Employer registration regenerates session ID.
+        $this->get('/register?type=employer')->assertOk();
+        $beforeEmployerRegId = session()->getId();
+
+        $this->post('/register/employer', $this->employerPayload([
+            'email' => 'reg-emp@example.test',
+        ]))->assertRedirect(route('employer.dashboard'));
+        $this->assertNotSame($beforeEmployerRegId, session()->getId());
+    }
+
+    public function test_candidate_registration_enforces_rate_limiting(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->from('/register')->post('/register/candidate', [])->assertRedirect('/register');
+        }
+
+        $this->post('/register/candidate', [])->assertStatus(429);
+    }
+
+    public function test_employer_registration_enforces_rate_limiting(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->from('/register')->post('/register/employer', [])->assertRedirect('/register');
+        }
+
+        $this->post('/register/employer', [])->assertStatus(429);
+    }
+
+    public function test_candidate_and_employer_registration_transactions_roll_back_completely_on_failure(): void
+    {
+        Event::fake([CompanyRegistered::class]);
+
+        // Remove Candidate role so assignRole() throws inside RegisterCandidateAction's transaction.
+        Role::findByName(RoleName::Candidate->value, 'web')->delete();
+
+        try {
+            app(RegisterCandidateAction::class)->execute(new RegisterCandidateData(
+                name: 'Rollback Candidate',
+                email: 'rollback-candidate@example.test',
+                password: 'password123',
+            ));
+            $this->fail('Expected RoleDoesNotExist exception.');
+        } catch (RoleDoesNotExist) {
+            // Expected rollback trigger.
+        }
+
+        $this->assertDatabaseCount('users', 0);
+
+        // Remove CompanyOwner role so assignRole() throws inside RegisterCompanyAction's transaction.
+        Role::findByName(RoleName::CompanyOwner->value, 'web')->delete();
+
+        try {
+            app(RegisterCompanyAction::class)->execute(new RegisterCompanyData(
+                companyName: 'Rollback Co',
+                name: 'Rollback Owner',
+                email: 'rollback-owner@example.test',
+                password: 'password123',
+                industry: 'Software',
+                size: '11-50',
+                country: 'NG',
+                jobTitle: 'Founder',
+            ));
+            $this->fail('Expected RoleDoesNotExist exception.');
+        } catch (RoleDoesNotExist) {
+            // Expected rollback trigger.
+        }
+
+        $this->assertDatabaseCount('companies', 0);
+        $this->assertDatabaseCount('users', 0);
+        $this->assertDatabaseCount('personal_access_tokens', 0);
+        Event::assertNotDispatched(CompanyRegistered::class);
+    }
+
+    public function test_email_normalization_prevents_mixed_case_duplicates_and_allows_case_insensitive_login(): void
+    {
+        // 1. Candidate registration normalizes to lowercase and blocks mixed-case duplicates.
+        $this->post('/register/candidate', [
+            'name' => 'Case Candidate',
+            'email' => '  Case.Candidate@Example.TEST  ',
+            'password' => 'password123',
+            'password_confirmation' => 'password123',
+        ])->assertRedirect(route('candidate.dashboard'));
+
+        $this->assertDatabaseHas('users', ['email' => 'case.candidate@example.test']);
+        $this->post('/logout');
+
+        $this->from('/register')
+            ->post('/register/candidate', [
+                'name' => 'Duplicate Case',
+                'email' => 'CASE.CANDIDATE@example.test',
+                'password' => 'password123',
+                'password_confirmation' => 'password123',
+            ])
+            ->assertRedirect('/register')
+            ->assertSessionHasErrors('email');
+
+        // 2. Employer API registration normalizes email and blocks mixed-case duplicates with exact 422 JSON shape.
+        $this->postJson('/api/v1/register', $this->employerPayload([
+            'email' => '  Boss.Owner@Acme.TEST  ',
+        ]))
+            ->assertCreated()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.user.email', 'boss.owner@acme.test');
+
+        $duplicateApi = $this->postJson('/api/v1/register', $this->employerPayload([
+            'email' => 'BOSS.OWNER@ACME.TEST',
+        ]))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('email');
+
+        $this->assertCount(1, $duplicateApi->json('errors.email'));
+
+        // 3. Employer web registration also rejects mixed-case duplicates against a legacy mixed-case DB row.
+        $legacyUser = User::factory()->candidate()->create(['email' => 'Legacy.Mixed@Example.Test']);
+
+        $this->from('/register')
+            ->post('/register/employer', $this->employerPayload([
+                'email' => 'legacy.mixed@example.test',
+            ]))
+            ->assertRedirect('/register')
+            ->assertSessionHasErrors('email');
+
+        // 4. Case-insensitive login works against both normalized rows and legacy mixed-case DB rows.
+        $this->post('/login', [
+            'email' => '  CASE.CANDIDATE@EXAMPLE.TEST ',
+            'password' => 'password123',
+        ])->assertRedirect(route('candidate.dashboard'));
+        $this->post('/logout');
+
+        $this->post('/login', [
+            'email' => 'legacy.mixed@example.test',
+            'password' => 'password',
+        ])->assertRedirect(route('candidate.dashboard'));
+        $this->assertAuthenticatedAs($legacyUser);
     }
 
     public function test_login_rate_limits_after_five_failed_attempts(): void

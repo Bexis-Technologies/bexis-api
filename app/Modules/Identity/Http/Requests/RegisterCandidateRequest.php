@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Http\Requests;
 
 use App\Modules\Identity\Data\RegisterCandidateData;
+use App\Modules\Identity\Repositories\UserRepositoryInterface;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Str;
 
 /**
  * Validates public Candidate registration (`POST /register/candidate`) and
@@ -21,6 +24,15 @@ final class RegisterCandidateRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('email'))) {
+            $this->merge([
+                'email' => Str::lower(trim($this->input('email'))),
+            ]);
+        }
+    }
+
     /**
      * @return array<string, array<int, mixed>>
      */
@@ -28,7 +40,18 @@ final class RegisterCandidateRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
+            'email' => [
+                'bail',
+                'required',
+                'string',
+                'email',
+                'max:255',
+                static function (string $attribute, mixed $value, Closure $fail): void {
+                    if (is_string($value) && app(UserRepositoryInterface::class)->findByEmail($value) !== null) {
+                        $fail(__('validation.unique', ['attribute' => $attribute]));
+                    }
+                },
+            ],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ];
     }
