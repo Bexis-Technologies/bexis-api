@@ -97,6 +97,15 @@ class UserFactory extends Factory
     }
 
     /**
+     * Self-registered candidate account: always has company_id = null.
+     */
+    public function candidate(): static
+    {
+        return $this->withRole(RoleName::Candidate)
+            ->state(fn () => ['company_id' => null]);
+    }
+
+    /**
      * Bexis staff. Note super admins have no company_id — they sit above
      * tenancy rather than inside a tenant.
      */

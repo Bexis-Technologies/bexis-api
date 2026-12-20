@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature\Inertia;
 
 use App\Modules\Company\Models\Company;
+use App\Modules\Identity\Enums\Permission;
+use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Identity\Models\User;
+use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -80,6 +83,8 @@ final class InertiaAppTest extends TestCase
 
     public function test_a_signed_in_user_sees_the_dashboard_with_their_company(): void
     {
+        $this->seed(RoleSeeder::class);
+
         $company = Company::factory()->active()->create();
         $user = User::factory()->owner()->create(['company_id' => $company->id]);
 
@@ -89,9 +94,35 @@ final class InertiaAppTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Dashboard')
                 ->where('auth.user.email', $user->email)
+                ->where('auth.user.company_id', $company->id)
+                ->where('auth.user.roles', [RoleName::CompanyOwner->value])
+                ->has('auth.user.permissions')
+                ->where('auth.user.permissions', fn ($permissions) => collect($permissions)->contains(Permission::CompanyUpdate->value)
+                    && collect($permissions)->contains(Permission::CompanyBillingManage->value))
+                ->missing('auth.user.password')
+                ->missing('auth.user.remember_token')
                 ->where('company.name', $company->name)
                 ->where('company.status', 'active')
                 ->where('company.is_verified', true)
+            );
+    }
+
+    public function test_a_signed_in_candidate_receives_null_company_and_only_candidate_permissions(): void
+    {
+        $this->seed(RoleSeeder::class);
+
+        $candidate = User::factory()->candidate()->create();
+
+        $this->actingAs($candidate)
+            ->get('/dashboard')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard')
+                ->where('auth.user.company_id', null)
+                ->where('auth.user.roles', [RoleName::Candidate->value])
+                ->where('auth.user.permissions', fn ($permissions) => collect($permissions)->contains(Permission::CandidateProfileView->value)
+                    && ! collect($permissions)->contains(Permission::CompanyView->value))
+                ->where('company', null)
             );
     }
 

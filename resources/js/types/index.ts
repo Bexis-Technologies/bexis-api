@@ -2,10 +2,12 @@ import type { PageProps } from '@inertiajs/core';
 
 export interface User {
     id: number;
-    name: string;
+    name: string | null;
     email: string;
+    company_id: number | null;
     email_verified: boolean;
     roles: string[];
+    permissions: string[];
 }
 
 export interface CompanySummary {

@@ -16,29 +16,62 @@ namespace App\Modules\Identity\Enums;
  */
 enum Permission: string
 {
-    // Company profile & settings (stage 3)
+    // Company profile, intelligence, settings & ownership
     case CompanyView = 'company.view';
     case CompanyUpdate = 'company.update';
     case CompanySettings = 'company.settings';
+    case CompanyIntelligenceView = 'company.intelligence.view';
+    case CompanyIntelligenceUpdate = 'company.intelligence.update';
+    case CompanyBillingManage = 'company.billing.manage';
+    case CompanyOwnershipTransfer = 'company.ownership.transfer';
 
-    // Team management (stage 3)
+    // Team & access management
+    case TeamView = 'team.view';
     case TeamInviteHrManager = 'team.invite.hr_manager';
     case TeamInviteRecruiter = 'team.invite.recruiter';
     case TeamInviteAdministrator = 'team.invite.administrator';
+    case TeamInvitationsRevoke = 'team.invitations.revoke';
     case TeamRolesAssign = 'team.roles.assign';
+    case TeamMembersRemove = 'team.members.remove';
     case AccountResetPassword = 'account.reset_password';
 
-    // Jobs (stages 5-6) — seeded now, no endpoint enforces them yet
-    case JobsCreate = 'jobs.create';
+    // Jobs
     case JobsView = 'jobs.view';
+    case JobsCreate = 'jobs.create';
+    case JobsUpdateDraft = 'jobs.update_draft';
+    case JobsUpdate = 'jobs.update';
+    case JobsPublish = 'jobs.publish';
+    case JobsDelete = 'jobs.delete';
 
-    // Hiring decisions (stage 11) — seeded now, enforced later
+    // Applicants & hiring decisions
+    case ApplicantsView = 'applicants.view';
+    case ApplicantsReview = 'applicants.review';
+    case ApplicantsManage = 'applicants.manage';
     case HiresRecommend = 'hires.recommend';
     case HiresDecide = 'hires.decide';
 
-    // Applicants & interviews (stages 7-8) — seeded now, enforced later
-    case ApplicantsManage = 'applicants.manage';
+    // Assessments & evidence (company-side)
+    case AssessmentsView = 'assessments.view';
+    case AssessmentsManage = 'assessments.manage';
+    case EvidenceView = 'evidence.view';
+    case EvidenceReview = 'evidence.review';
+
+    // Interviews
+    case InterviewsView = 'interviews.view';
     case InterviewsSchedule = 'interviews.schedule';
+    case InterviewsUpdate = 'interviews.update';
+    case InterviewsFeedbackSubmit = 'interviews.feedback.submit';
+
+    // Candidate self-service (strictly user_id-scoped; company_id = null)
+    case CandidateProfileView = 'candidate.profile.view';
+    case CandidateProfileUpdate = 'candidate.profile.update';
+    case CandidateApplicationsView = 'candidate.applications.view';
+    case CandidateApplicationsCreate = 'candidate.applications.create';
+    case CandidateApplicationsWithdraw = 'candidate.applications.withdraw';
+    case CandidateAssessmentsView = 'candidate.assessments.view';
+    case CandidateAssessmentsTake = 'candidate.assessments.take';
+    case CandidateEvidenceView = 'candidate.evidence.view';
+    case CandidateEvidenceManage = 'candidate.evidence.manage';
 
     /**
      * @return list<string>

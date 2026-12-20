@@ -78,6 +78,31 @@ class User extends Authenticatable implements FilamentUser, Recipient
         return $this->hasRole(RoleName::SuperAdmin->value);
     }
 
+    public function isCandidate(): bool
+    {
+        return $this->hasRole(RoleName::Candidate->value);
+    }
+
+    public function isCompanyOwner(): bool
+    {
+        return $this->hasRole(RoleName::CompanyOwner->value);
+    }
+
+    /**
+     * Whether this user belongs to a company tenant as company staff (never
+     * SuperAdmin and never Candidate).
+     */
+    public function isCompanyMember(): bool
+    {
+        if ($this->isSuperAdmin() || $this->isCandidate() || $this->company_id === null) {
+            return false;
+        }
+
+        return $this->hasAnyRole(
+            array_map(static fn (RoleName $role): string => $role->value, RoleName::companyRoles())
+        );
+    }
+
     public function canAccessPanel(Panel $panel): bool
     {
         return $this->isSuperAdmin();
