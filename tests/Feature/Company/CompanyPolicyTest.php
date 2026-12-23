@@ -5,16 +5,20 @@ declare(strict_types=1);
 namespace Tests\Feature\Company;
 
 use App\Modules\Company\Models\Company;
+use App\Modules\Identity\Enums\MembershipStatus;
+use App\Modules\Identity\Enums\RoleName;
+use App\Modules\Identity\Models\CompanyMembership;
 use App\Modules\Identity\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * Tenancy and permission coverage for CompanyPolicy across all six roles.
+ * Tenancy and permission coverage for CompanyPolicy under multi-company
+ * memberships (`company_memberships.role_id`).
  *
- * Every company ability enforces both company membership (users.company_id)
- * and the corresponding Spatie permission. Super Admins bypass every policy
+ * Every company ability evaluates the user's active membership for THAT
+ * specific company — never global User roles. Super Admins bypass every policy
  * via Gate::before in IdentityServiceProvider.
  */
 final class CompanyPolicyTest extends TestCase
@@ -33,7 +37,7 @@ final class CompanyPolicyTest extends TestCase
         $company = Company::factory()->create();
         $other = Company::factory()->create();
 
-        $recruiter = User::factory()->recruiter()->create(['company_id' => $company->id]);
+        $recruiter = User::factory()->memberOf($company, RoleName::Recruiter)->create();
 
         $this->assertTrue($recruiter->can('view', $company));
         $this->assertFalse($recruiter->can('view', $other));
@@ -43,7 +47,7 @@ final class CompanyPolicyTest extends TestCase
     {
         $company = Company::factory()->create();
         $other = Company::factory()->create();
-        $owner = User::factory()->owner()->create(['company_id' => $company->id]);
+        $owner = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
 
         foreach (['view', 'update', 'manageSettings', 'viewIntelligence', 'updateIntelligence', 'manageBilling', 'transferOwnership'] as $ability) {
             $this->assertTrue($owner->can($ability, $company), "Founder should be able to [{$ability}] own company.");
@@ -55,7 +59,7 @@ final class CompanyPolicyTest extends TestCase
     {
         $company = Company::factory()->create();
         $other = Company::factory()->create();
-        $admin = User::factory()->administrator()->create(['company_id' => $company->id]);
+        $admin = User::factory()->memberOf($company, RoleName::Administrator)->create();
 
         $this->assertTrue($admin->can('view', $company));
         $this->assertTrue($admin->can('update', $company));
@@ -74,7 +78,7 @@ final class CompanyPolicyTest extends TestCase
     {
         $company = Company::factory()->create();
         $other = Company::factory()->create();
-        $hrManager = User::factory()->hrManager()->create(['company_id' => $company->id]);
+        $hrManager = User::factory()->memberOf($company, RoleName::HrManager)->create();
 
         $this->assertTrue($hrManager->can('view', $company));
         $this->assertTrue($hrManager->can('viewIntelligence', $company));
@@ -92,7 +96,7 @@ final class CompanyPolicyTest extends TestCase
     public function test_recruiter_can_view_company_and_intelligence_but_cannot_modify_them(): void
     {
         $company = Company::factory()->create();
-        $recruiter = User::factory()->recruiter()->create(['company_id' => $company->id]);
+        $recruiter = User::factory()->memberOf($company, RoleName::Recruiter)->create();
 
         $this->assertTrue($recruiter->can('view', $company));
         $this->assertTrue($recruiter->can('viewIntelligence', $company));
@@ -104,16 +108,16 @@ final class CompanyPolicyTest extends TestCase
         $this->assertFalse($recruiter->can('transferOwnership', $company));
     }
 
-    public function test_candidate_and_roleless_users_cannot_access_any_company(): void
+    public function test_candidate_only_and_inactive_membership_users_cannot_access_company(): void
     {
         $company = Company::factory()->create();
 
         $candidate = User::factory()->candidate()->create();
-        $misconfiguredCandidate = User::factory()->candidate()->create(['company_id' => $company->id]);
-        $rolelessMember = User::factory()->create(['company_id' => $company->id]);
-        $ownerWithoutCompany = User::factory()->owner()->create(['company_id' => null]);
+        $suspendedMember = User::factory()->memberOf($company, RoleName::CompanyOwner, MembershipStatus::Suspended)->create();
+        $removedMember = User::factory()->memberOf($company, RoleName::CompanyOwner, MembershipStatus::Removed)->create();
+        $plainUser = User::factory()->create();
 
-        foreach ([$candidate, $misconfiguredCandidate, $rolelessMember, $ownerWithoutCompany] as $user) {
+        foreach ([$candidate, $suspendedMember, $removedMember, $plainUser] as $user) {
             $this->assertFalse($user->can('view', $company));
             $this->assertFalse($user->can('update', $company));
             $this->assertFalse($user->can('manageSettings', $company));
@@ -138,10 +142,10 @@ final class CompanyPolicyTest extends TestCase
         $company = Company::factory()->create();
 
         $superAdmin = User::factory()->superAdmin()->create();
-        $founder = User::factory()->owner()->create(['company_id' => $company->id]);
-        $administrator = User::factory()->administrator()->create(['company_id' => $company->id]);
-        $hrManager = User::factory()->hrManager()->create(['company_id' => $company->id]);
-        $recruiter = User::factory()->recruiter()->create(['company_id' => $company->id]);
+        $founder = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
+        $administrator = User::factory()->memberOf($company, RoleName::Administrator)->create();
+        $hrManager = User::factory()->memberOf($company, RoleName::HrManager)->create();
+        $recruiter = User::factory()->memberOf($company, RoleName::Recruiter)->create();
         $candidate = User::factory()->candidate()->create();
 
         $this->assertTrue($superAdmin->can('access-admin-panel'));
@@ -152,22 +156,22 @@ final class CompanyPolicyTest extends TestCase
         $this->assertFalse($candidate->can('access-admin-panel'));
     }
 
-    public function test_for_company_scope_constrains_a_query(): void
+    public function test_for_company_scope_constrains_company_memberships_query(): void
     {
         $company = Company::factory()->create();
         $other = Company::factory()->create();
 
-        User::factory()->count(2)->create(['company_id' => $company->id]);
-        User::factory()->create(['company_id' => $other->id]);
+        CompanyMembership::factory()->count(2)->for($company)->create();
+        CompanyMembership::factory()->for($other)->create();
         User::factory()->candidate()->create();
 
         $this->assertSame(
             2,
-            User::query()->forCompany($company)->count(),
+            CompanyMembership::query()->forCompany($company)->count(),
         );
         $this->assertSame(
             1,
-            User::query()->forCompany($other->id)->count(),
+            CompanyMembership::query()->forCompany($other->id)->count(),
         );
     }
 }

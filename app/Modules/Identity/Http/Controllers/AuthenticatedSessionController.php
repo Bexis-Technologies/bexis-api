@@ -7,6 +7,7 @@ namespace App\Modules\Identity\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Identity\Http\Requests\LoginRequest;
 use App\Modules\Identity\Repositories\UserRepositoryInterface;
+use App\Modules\Identity\Support\ActiveCompanyContext;
 use App\Modules\Identity\Support\PortalRedirectResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,6 +28,7 @@ final class AuthenticatedSessionController extends Controller
     public function __construct(
         private readonly PortalRedirectResolver $redirects,
         private readonly UserRepositoryInterface $users,
+        private readonly ActiveCompanyContext $companyContext,
     ) {}
 
     public function create(): Response
@@ -44,6 +46,7 @@ final class AuthenticatedSessionController extends Controller
         $user = $request->authenticate($this->redirects, $this->users);
 
         $request->session()->regenerate();
+        $this->companyContext->initializeForSession($request, $user);
 
         return $this->redirects->intendedRedirect($request, $user);
     }

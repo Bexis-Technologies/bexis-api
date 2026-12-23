@@ -11,8 +11,12 @@ use App\Modules\Company\Events\CompanyRegistered;
 use App\Modules\Company\Models\Company;
 use App\Modules\Identity\Actions\RegisterCandidateAction;
 use App\Modules\Identity\Data\RegisterCandidateData;
+use App\Modules\Identity\Enums\CandidateProfileStatus;
+use App\Modules\Identity\Enums\MembershipStatus;
 use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Repositories\CandidateProfileRepositoryInterface;
+use App\Modules\Identity\Repositories\CompanyMembershipRepositoryInterface;
 use App\Modules\Notifications\Mail\EmailVerificationCodeMail;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Auth\Events\Login;
@@ -20,14 +24,15 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Inertia\Testing\AssertableInertia as Assert;
-use Spatie\Permission\Exceptions\RoleDoesNotExist;
-use Spatie\Permission\Models\Role;
+use Mockery;
+use RuntimeException;
 use Tests\TestCase;
 
 /**
  * End-to-end coverage for CORE-02 shared authentication, Candidate & Employer
- * registration, role-based redirects, portal separation, account eligibility,
- * logout session invalidation, and /api/v1 Sanctum compatibility.
+ * registration, role-based redirects, portal access (including dual-identity
+ * users), account eligibility, logout session invalidation, and /api/v1 Sanctum
+ * compatibility under multi-company memberships.
  */
 final class SharedAuthenticationTest extends TestCase
 {
@@ -97,10 +102,15 @@ final class SharedAuthenticationTest extends TestCase
 
         $this->assertNotNull($candidate);
         $this->assertAuthenticatedAs($candidate);
-        $this->assertNull($candidate->company_id);
+        $this->assertTrue($candidate->hasActiveCandidateProfile());
         $this->assertTrue($candidate->isCandidate());
         $this->assertFalse($candidate->isCompanyMember());
+        $this->assertDatabaseHas('candidate_profiles', [
+            'user_id' => $candidate->id,
+            'status' => CandidateProfileStatus::Active->value,
+        ]);
         $this->assertDatabaseCount('companies', 0);
+        $this->assertDatabaseCount('company_memberships', 0);
         $this->assertDatabaseCount('personal_access_tokens', 0);
     }
 
@@ -122,11 +132,12 @@ final class SharedAuthenticationTest extends TestCase
         $candidate = User::query()->where('email', 'mallory@candidate.test')->first();
 
         $this->assertNotNull($candidate);
-        $this->assertNull($candidate->company_id);
         $this->assertNull($candidate->email_verified_at);
-        $this->assertSame([RoleName::Candidate->value], $candidate->getRoleNames()->all());
+        $this->assertTrue($candidate->hasActiveCandidateProfile());
+        $this->assertFalse($candidate->hasAnyActiveCompanyMembership());
+        $this->assertFalse($candidate->hasActiveMembershipFor($existingCompany));
         $this->assertFalse($candidate->isSuperAdmin());
-        $this->assertFalse($candidate->isCompanyOwner());
+        $this->assertSame([], $candidate->getRoleNames()->all());
     }
 
     public function test_candidate_registration_validates_required_fields_and_duplicate_email(): void
@@ -151,7 +162,7 @@ final class SharedAuthenticationTest extends TestCase
         $this->assertGuest();
     }
 
-    public function test_employer_can_register_with_company_and_owner_role_and_is_redirected_to_employer_dashboard(): void
+    public function test_employer_can_register_with_company_membership_and_is_redirected_to_employer_dashboard(): void
     {
         Mail::fake();
 
@@ -162,13 +173,16 @@ final class SharedAuthenticationTest extends TestCase
 
         $this->assertNotNull($owner);
         $this->assertAuthenticatedAs($owner);
-        $this->assertNotNull($owner->company_id);
-        $this->assertTrue($owner->isCompanyOwner());
         $this->assertTrue($owner->isCompanyMember());
-        $this->assertSame([RoleName::CompanyOwner->value], $owner->getRoleNames()->all());
+        $this->assertFalse($owner->hasActiveCandidateProfile());
+
+        $membership = $owner->activeMemberships()->with(['company', 'role'])->first();
+        $this->assertNotNull($membership);
+        $this->assertTrue($membership->isCompanyOwner());
+        $this->assertSame('Founder', $membership->job_title);
 
         $this->assertDatabaseHas('companies', [
-            'id' => $owner->company_id,
+            'id' => $membership->company_id,
             'name' => 'Acme Hiring',
             'slug' => 'acme-hiring',
             'status' => 'pending',
@@ -193,9 +207,13 @@ final class SharedAuthenticationTest extends TestCase
         $owner = User::query()->where('email', 'grace@acmehiring.test')->first();
 
         $this->assertNotNull($owner);
-        $this->assertNotSame($otherCompany->id, $owner->company_id);
-        $this->assertSame([RoleName::CompanyOwner->value], $owner->getRoleNames()->all());
-        $this->assertSame('pending', $owner->company->status->value);
+        $this->assertFalse($owner->isSuperAdmin());
+        $this->assertFalse($owner->hasActiveMembershipFor($otherCompany));
+
+        $membership = $owner->activeMemberships()->with(['company', 'role'])->firstOrFail();
+        $this->assertNotSame($otherCompany->id, $membership->company_id);
+        $this->assertTrue($membership->isCompanyOwner());
+        $this->assertSame('pending', $membership->company->status->value);
     }
 
     public function test_login_redirects_each_role_to_its_designated_portal(): void
@@ -210,10 +228,10 @@ final class SharedAuthenticationTest extends TestCase
         $this->post('/logout');
 
         $employerRoles = [
-            User::factory()->owner()->create(['company_id' => $pendingCompany->id]),
-            User::factory()->administrator()->create(['company_id' => $activeCompany->id]),
-            User::factory()->hrManager()->create(['company_id' => $activeCompany->id]),
-            User::factory()->recruiter()->create(['company_id' => $activeCompany->id]),
+            User::factory()->memberOf($pendingCompany, RoleName::CompanyOwner)->create(),
+            User::factory()->memberOf($activeCompany, RoleName::Administrator)->create(),
+            User::factory()->memberOf($activeCompany, RoleName::HrManager)->create(),
+            User::factory()->memberOf($activeCompany, RoleName::Recruiter)->create(),
         ];
 
         foreach ($employerRoles as $employerUser) {
@@ -229,19 +247,19 @@ final class SharedAuthenticationTest extends TestCase
         $this->assertAuthenticatedAs($superAdmin);
     }
 
-    public function test_login_ignores_cross_portal_intended_urls(): void
+    public function test_login_ignores_cross_portal_intended_urls_for_single_portal_users(): void
     {
         $company = Company::factory()->active()->create();
         $candidate = User::factory()->candidate()->create();
-        $employer = User::factory()->owner()->create(['company_id' => $company->id]);
+        $employer = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
 
-        // Candidate previously attempted to open /employer/dashboard while signed out.
+        // Candidate-only user previously attempted to open /employer/dashboard while signed out.
         $this->withSession(['url.intended' => url('/employer/dashboard')])
             ->post('/login', ['email' => $candidate->email, 'password' => 'password'])
             ->assertRedirect(route('candidate.dashboard'));
         $this->post('/logout');
 
-        // Employer previously attempted to open /candidate/dashboard while signed out.
+        // Employer-only user previously attempted to open /candidate/dashboard while signed out.
         $this->withSession(['url.intended' => url('/candidate/dashboard')])
             ->post('/login', ['email' => $employer->email, 'password' => 'password'])
             ->assertRedirect(route('employer.dashboard'));
@@ -251,7 +269,7 @@ final class SharedAuthenticationTest extends TestCase
     {
         $company = Company::factory()->active()->create();
         $candidate = User::factory()->candidate()->create();
-        $employer = User::factory()->owner()->create(['company_id' => $company->id]);
+        $employer = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
         $superAdmin = User::factory()->superAdmin()->create();
 
         $maliciousCandidateUrls = [
@@ -314,7 +332,7 @@ final class SharedAuthenticationTest extends TestCase
     {
         $company = Company::factory()->active()->create();
         $candidate = User::factory()->candidate()->create();
-        $employer = User::factory()->owner()->create(['company_id' => $company->id]);
+        $employer = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
         $superAdmin = User::factory()->superAdmin()->create();
 
         $this->withSession(['url.intended' => 'http://localhost/candidate/dashboard?tab=profile'])
@@ -332,7 +350,7 @@ final class SharedAuthenticationTest extends TestCase
             ->assertRedirect('/admin/waitlist-entries?tableFilters=1');
     }
 
-    public function test_login_rejects_inactive_unsupported_and_dual_role_accounts_without_firing_login_event(): void
+    public function test_login_rejects_accounts_with_zero_eligible_portals_without_firing_login_event(): void
     {
         Event::fake([Login::class]);
 
@@ -340,16 +358,13 @@ final class SharedAuthenticationTest extends TestCase
         $rejectedCompany = Company::factory()->rejected()->create();
         $activeCompany = Company::factory()->active()->create();
 
-        $dualRoleNullCompany = User::factory()->candidate()->create(['company_id' => null]);
-        $dualRoleNullCompany->assignRole(RoleName::Recruiter->value);
-
         $ineligibleUsers = [
-            User::factory()->owner()->create(['company_id' => $suspendedCompany->id]),
-            User::factory()->owner()->create(['company_id' => $rejectedCompany->id]),
-            User::factory()->create(['company_id' => $activeCompany->id]), // roleless
-            User::factory()->owner()->create(['company_id' => null]), // orphaned company role
-            User::factory()->candidate()->create(['company_id' => $activeCompany->id]), // candidate with company_id
-            $dualRoleNullCompany, // candidate + company role with company_id = null
+            User::factory()->memberOf($suspendedCompany, RoleName::CompanyOwner)->create(),
+            User::factory()->memberOf($rejectedCompany, RoleName::CompanyOwner)->create(),
+            User::factory()->memberOf($activeCompany, RoleName::Recruiter, MembershipStatus::Suspended)->create(),
+            User::factory()->memberOf($activeCompany, RoleName::Recruiter, MembershipStatus::Removed)->create(),
+            User::factory()->candidate(CandidateProfileStatus::Suspended)->create(),
+            User::factory()->create(), // no candidate profile and no company memberships
         ];
 
         foreach ($ineligibleUsers as $user) {
@@ -375,28 +390,29 @@ final class SharedAuthenticationTest extends TestCase
         $this->assertNotNull($eligible->fresh()->remember_token);
     }
 
-    public function test_dual_role_candidate_is_blocked_from_both_portals_and_signed_out_on_dashboard(): void
-    {
-        $dualRoleUser = User::factory()->candidate()->create(['company_id' => null]);
-        $dualRoleUser->assignRole(RoleName::Recruiter->value);
-
-        $this->actingAs($dualRoleUser)->get('/candidate/dashboard')->assertForbidden();
-        $this->actingAs($dualRoleUser)->get('/employer/dashboard')->assertForbidden();
-
-        $this->actingAs($dualRoleUser)
-            ->get('/dashboard')
-            ->assertRedirect(route('login'))
-            ->assertSessionHas('error');
-
-        $this->assertGuest();
-    }
-
-    public function test_dashboard_signs_out_authenticated_accounts_that_become_suspended_rejected_or_roleless(): void
+    public function test_dual_identity_user_can_login_and_access_both_candidate_and_employer_portals(): void
     {
         $company = Company::factory()->active()->create();
-        $owner = User::factory()->owner()->create(['company_id' => $company->id]);
+        $dualUser = User::factory()
+            ->candidate()
+            ->memberOf($company, RoleName::Recruiter)
+            ->create();
 
-        // Company gets suspended after the user already logged in.
+        // Can sign in cleanly and honour intended URLs in EITHER portal.
+        $this->withSession(['url.intended' => '/candidate/dashboard'])
+            ->post('/login', ['email' => $dualUser->email, 'password' => 'password'])
+            ->assertRedirect('/candidate/dashboard');
+
+        $this->get('/candidate/dashboard')->assertOk();
+        $this->get('/employer/dashboard')->assertOk();
+    }
+
+    public function test_dashboard_signs_out_authenticated_accounts_that_lose_all_eligible_portals(): void
+    {
+        $company = Company::factory()->active()->create();
+        $owner = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
+
+        // Company gets suspended after the user already logged in (no other company or candidate profile).
         $company->forceFill(['status' => CompanyStatus::Suspended])->save();
 
         $this->actingAs($owner)
@@ -414,9 +430,9 @@ final class SharedAuthenticationTest extends TestCase
             ->assertSessionHas('error');
         $this->assertGuest();
 
-        // User loses their valid role while company is active.
+        // Membership gets suspended while company is active.
         $company->forceFill(['status' => CompanyStatus::Active])->save();
-        $owner->syncRoles([]);
+        $owner->memberships()->update(['status' => MembershipStatus::Suspended->value]);
 
         $this->actingAs($owner)
             ->get('/dashboard')
@@ -482,8 +498,13 @@ final class SharedAuthenticationTest extends TestCase
     {
         Event::fake([CompanyRegistered::class]);
 
-        // Remove Candidate role so assignRole() throws inside RegisterCandidateAction's transaction.
-        Role::findByName(RoleName::Candidate->value, 'web')->delete();
+        // Force failure inside RegisterCandidateAction's transaction.
+        $failingProfiles = Mockery::mock(CandidateProfileRepositoryInterface::class);
+        $failingProfiles->shouldReceive('createForUser')
+            ->once()
+            ->andThrow(new RuntimeException('Simulated candidate profile write failure'));
+
+        $this->app->instance(CandidateProfileRepositoryInterface::class, $failingProfiles);
 
         try {
             app(RegisterCandidateAction::class)->execute(new RegisterCandidateData(
@@ -491,15 +512,21 @@ final class SharedAuthenticationTest extends TestCase
                 email: 'rollback-candidate@example.test',
                 password: 'password123',
             ));
-            $this->fail('Expected RoleDoesNotExist exception.');
-        } catch (RoleDoesNotExist) {
+            $this->fail('Expected RuntimeException.');
+        } catch (RuntimeException) {
             // Expected rollback trigger.
         }
 
         $this->assertDatabaseCount('users', 0);
+        $this->assertDatabaseCount('candidate_profiles', 0);
 
-        // Remove CompanyOwner role so assignRole() throws inside RegisterCompanyAction's transaction.
-        Role::findByName(RoleName::CompanyOwner->value, 'web')->delete();
+        // Force failure inside RegisterCompanyAction's transaction.
+        $failingMemberships = Mockery::mock(CompanyMembershipRepositoryInterface::class);
+        $failingMemberships->shouldReceive('create')
+            ->once()
+            ->andThrow(new RuntimeException('Simulated membership write failure'));
+
+        $this->app->instance(CompanyMembershipRepositoryInterface::class, $failingMemberships);
 
         try {
             app(RegisterCompanyAction::class)->execute(new RegisterCompanyData(
@@ -512,13 +539,14 @@ final class SharedAuthenticationTest extends TestCase
                 country: 'NG',
                 jobTitle: 'Founder',
             ));
-            $this->fail('Expected RoleDoesNotExist exception.');
-        } catch (RoleDoesNotExist) {
+            $this->fail('Expected RuntimeException.');
+        } catch (RuntimeException) {
             // Expected rollback trigger.
         }
 
         $this->assertDatabaseCount('companies', 0);
         $this->assertDatabaseCount('users', 0);
+        $this->assertDatabaseCount('company_memberships', 0);
         $this->assertDatabaseCount('personal_access_tokens', 0);
         Event::assertNotDispatched(CompanyRegistered::class);
     }
@@ -627,33 +655,36 @@ final class SharedAuthenticationTest extends TestCase
             ->assertRedirect(route('login'));
     }
 
-    public function test_candidate_and_employer_portals_are_strictly_separated_with_super_admin_bypass(): void
+    public function test_candidate_only_and_employer_only_portals_remain_isolated_with_super_admin_bypass(): void
     {
         $activeCompany = Company::factory()->active()->create();
         $suspendedCompany = Company::factory()->suspended()->create();
 
         $candidate = User::factory()->candidate()->create();
-        $owner = User::factory()->owner()->create(['company_id' => $activeCompany->id]);
-        $admin = User::factory()->administrator()->create(['company_id' => $activeCompany->id]);
-        $hrManager = User::factory()->hrManager()->create(['company_id' => $activeCompany->id]);
-        $recruiter = User::factory()->recruiter()->create(['company_id' => $activeCompany->id]);
-        $suspendedOwner = User::factory()->owner()->create(['company_id' => $suspendedCompany->id]);
+        $owner = User::factory()->memberOf($activeCompany, RoleName::CompanyOwner)->create();
+        $admin = User::factory()->memberOf($activeCompany, RoleName::Administrator)->create();
+        $hrManager = User::factory()->memberOf($activeCompany, RoleName::HrManager)->create();
+        $recruiter = User::factory()->memberOf($activeCompany, RoleName::Recruiter)->create();
+        $suspendedOwner = User::factory()->memberOf($suspendedCompany, RoleName::CompanyOwner)->create();
         $superAdmin = User::factory()->superAdmin()->create();
 
-        // Candidate enters Candidate portal, forbidden from Employer portal.
+        // Candidate-only enters Candidate portal, forbidden from Employer portal.
         $this->actingAs($candidate)->get('/candidate/dashboard')->assertOk();
         $this->actingAs($candidate)->get('/employer/dashboard')->assertForbidden();
 
-        // Every company role enters Employer portal, forbidden from Candidate portal.
+        // Every company-only role enters Employer portal, forbidden from Candidate portal.
         foreach ([$owner, $admin, $hrManager, $recruiter] as $companyUser) {
+            $this->flushSession();
             $this->actingAs($companyUser)->get('/employer/dashboard')->assertOk();
             $this->actingAs($companyUser)->get('/candidate/dashboard')->assertForbidden();
         }
 
         // Suspended company user cannot enter Employer portal even with an active session.
+        $this->flushSession();
         $this->actingAs($suspendedOwner)->get('/employer/dashboard')->assertForbidden();
 
         // SuperAdmin bypasses both portal guards cleanly.
+        $this->flushSession();
         $this->actingAs($superAdmin)->get('/candidate/dashboard')->assertOk();
         $this->actingAs($superAdmin)->get('/employer/dashboard')->assertOk();
     }
@@ -663,7 +694,7 @@ final class SharedAuthenticationTest extends TestCase
         $companyA = Company::factory()->active()->create(['name' => 'Alpha Corp']);
         $companyB = Company::factory()->active()->create(['name' => 'Beta Corp']);
 
-        $ownerA = User::factory()->owner()->create(['company_id' => $companyA->id]);
+        $ownerA = User::factory()->memberOf($companyA, RoleName::CompanyOwner)->create();
 
         $this->actingAs($ownerA)
             ->get('/employer/dashboard')
@@ -682,11 +713,12 @@ final class SharedAuthenticationTest extends TestCase
     {
         $company = Company::factory()->active()->create();
         $candidate = User::factory()->candidate()->create();
-        $employer = User::factory()->recruiter()->create(['company_id' => $company->id]);
+        $employer = User::factory()->memberOf($company, RoleName::Recruiter)->create();
 
         $this->actingAs($candidate)->get('/login')->assertRedirect(route('candidate.dashboard'));
         $this->actingAs($candidate)->get('/register')->assertRedirect(route('candidate.dashboard'));
 
+        $this->flushSession();
         $this->actingAs($employer)->get('/login')->assertRedirect(route('employer.dashboard'));
         $this->actingAs($employer)->get('/register')->assertRedirect(route('employer.dashboard'));
     }

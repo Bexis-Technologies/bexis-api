@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Models;
 
-use App\Modules\Company\Concerns\BelongsToCompany;
+use App\Modules\Company\Enums\CompanyStatus;
+use App\Modules\Company\Models\Company;
 use App\Modules\Identity\Actions\IssueEmailVerificationCode;
+use App\Modules\Identity\Enums\Permission;
 use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Notifications\Contracts\Recipient;
 use Database\Factories\UserFactory;
@@ -14,25 +16,28 @@ use Filament\Panel;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
- * Mass-assignment is deliberately narrow. Each omission has a reason:
+ * Shared authentication and personal identity model ("one person, one account").
  *
- *   - `company_id` — tenancy. Always create users through the relationship
- *     (`$company->users()->create(...)`), which sets the key directly. If it
- *     were fillable, a crafted payload could plant a user in another company.
- *   - `email_verified_at` — proof of inbox ownership. Only the verification
- *     flow may set it (see markEmailAsVerified()).
- *   - `oauth_provider`, `oauth_provider_id` — identity, set by the OAuth
- *     callback. Fillable would let anyone claim a Google account.
+ * Professional relationships are intentionally decoupled from this table:
+ * - Company staff memberships live in `company_memberships` (many-to-many with
+ *   per-company `role_id`, `status`, and `job_title`).
+ * - Candidate identity lives in `candidate_profiles` (independent 1-to-1).
+ * - Platform administration (`super_admin`) remains a platform-level Spatie
+ *   role on this model.
  *
- * `oauth_provider_id` is also hidden so it never leaks in a JSON response.
+ * Mass-assignment is deliberately narrow (`email_verified_at` and
+ * `oauth_provider*` are excluded; secrets are hidden).
  */
 #[Fillable(['name', 'email', 'password', 'job_title', 'avatar_url'])]
 #[Hidden([
@@ -45,7 +50,7 @@ use Spatie\Permission\Traits\HasRoles;
 class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Recipient
 {
     /** @use HasFactory<UserFactory> */
-    use BelongsToCompany, HasApiTokens, HasFactory, HasRoles, Notifiable;
+    use HasApiTokens, HasFactory, HasRoles, Notifiable;
 
     /**
      * @return array<string, string>
@@ -56,6 +61,37 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Rec
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function memberships(): HasMany
+    {
+        return $this->hasMany(CompanyMembership::class);
+    }
+
+    public function activeMemberships(): HasMany
+    {
+        return $this->memberships()->active();
+    }
+
+    public function companies(): BelongsToMany
+    {
+        return $this->belongsToMany(Company::class, 'company_memberships')
+            ->withPivot([
+                'id',
+                'role_id',
+                'status',
+                'job_title',
+                'invited_by',
+                'joined_at',
+                'suspended_at',
+                'removed_at',
+            ])
+            ->withTimestamps();
+    }
+
+    public function candidateProfile(): HasOne
+    {
+        return $this->hasOne(CandidateProfile::class);
     }
 
     public function emailVerificationTokens(): HasMany
@@ -77,38 +113,158 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Rec
     }
 
     /**
-     * Bexis staff sit above tenancy. Delegates to Spatie's hasRole() (from the
-     * HasRoles trait); passing the enum's ->value keeps the check readable and
-     * typo-proof at the call site.
+     * Bexis staff sit above tenancy as a platform-level Spatie role.
      */
     public function isSuperAdmin(): bool
     {
         return $this->hasRole(RoleName::SuperAdmin->value);
     }
 
-    public function isCandidate(): bool
+    /**
+     * Whether this user maintains an active, independent CandidateProfile.
+     * Can coexist freely with any number of CompanyMembership records.
+     */
+    public function hasActiveCandidateProfile(): bool
     {
-        return $this->hasRole(RoleName::Candidate->value);
+        if ($this->relationLoaded('candidateProfile')) {
+            return $this->candidateProfile?->isActive() ?? false;
+        }
+
+        return $this->candidateProfile()->active()->exists();
     }
 
-    public function isCompanyOwner(): bool
+    public function isCandidate(): bool
     {
-        return $this->hasRole(RoleName::CompanyOwner->value);
+        return $this->hasActiveCandidateProfile();
+    }
+
+    public function membershipFor(Company|int $company): ?CompanyMembership
+    {
+        $companyId = $company instanceof Company ? $company->getKey() : $company;
+
+        if ($this->relationLoaded('memberships')) {
+            $match = $this->memberships->firstWhere('company_id', $companyId);
+
+            return $match instanceof CompanyMembership ? $match : null;
+        }
+
+        return $this->memberships()
+            ->with(['role', 'company'])
+            ->forCompany($companyId)
+            ->first();
+    }
+
+    public function activeMembershipFor(Company|int $company): ?CompanyMembership
+    {
+        $companyId = $company instanceof Company ? $company->getKey() : $company;
+
+        if ($this->relationLoaded('activeMemberships')) {
+            $match = $this->activeMemberships->firstWhere('company_id', $companyId);
+
+            return $match instanceof CompanyMembership && $match->isActive() ? $match : null;
+        }
+
+        if ($this->relationLoaded('memberships')) {
+            $match = $this->memberships->firstWhere('company_id', $companyId);
+
+            return $match instanceof CompanyMembership && $match->isActive() ? $match : null;
+        }
+
+        return $this->activeMemberships()
+            ->with(['role', 'company'])
+            ->forCompany($companyId)
+            ->first();
+    }
+
+    public function hasActiveMembershipFor(Company|int $company): bool
+    {
+        return $this->activeMembershipFor($company) !== null;
+    }
+
+    public function hasAnyActiveCompanyMembership(): bool
+    {
+        if ($this->relationLoaded('activeMemberships')) {
+            return $this->activeMemberships->contains(
+                static fn (CompanyMembership $membership): bool => $membership->isActive()
+            );
+        }
+
+        if ($this->relationLoaded('memberships')) {
+            return $this->memberships->contains(
+                static fn (CompanyMembership $membership): bool => $membership->isActive()
+            );
+        }
+
+        return $this->activeMemberships()->exists();
     }
 
     /**
-     * Whether this user belongs to a company tenant as company staff (never
-     * SuperAdmin and never Candidate).
+     * Whether this user has at least one active membership in a company whose
+     * status allows Employer portal access (Pending or Active).
      */
-    public function isCompanyMember(): bool
+    public function hasEligibleCompanyMembership(): bool
     {
-        if ($this->isSuperAdmin() || $this->isCandidate() || $this->company_id === null) {
+        return $this->activeMemberships()
+            ->whereHas('company', static function ($query): void {
+                $query->whereIn('status', [
+                    CompanyStatus::Pending->value,
+                    CompanyStatus::Active->value,
+                ]);
+            })
+            ->exists();
+    }
+
+    /**
+     * Whether this user is an active company member — either for a specific
+     * company (when provided) or for at least one company overall.
+     *
+     * Never excludes users who also maintain an independent CandidateProfile.
+     */
+    public function isCompanyMember(Company|int|null $company = null): bool
+    {
+        if ($this->isSuperAdmin()) {
             return false;
         }
 
-        return $this->hasAnyRole(
-            array_map(static fn (RoleName $role): string => $role->value, RoleName::companyRoles())
-        );
+        if ($company !== null) {
+            return $this->hasActiveMembershipFor($company);
+        }
+
+        return $this->hasAnyActiveCompanyMembership();
+    }
+
+    public function isCompanyOwnerFor(Company|int $company): bool
+    {
+        return $this->activeMembershipFor($company)?->isCompanyOwner() ?? false;
+    }
+
+    public function hasCompanyRole(Company|int $company, RoleName|string $role): bool
+    {
+        return $this->activeMembershipFor($company)?->hasRole($role) ?? false;
+    }
+
+    public function hasCompanyPermission(Company|int $company, Permission|string $permission): bool
+    {
+        return $this->activeMembershipFor($company)?->hasPermission($permission) ?? false;
+    }
+
+    /**
+     * Active memberships whose companies permit Employer portal entry.
+     *
+     * @return Collection<int, CompanyMembership>
+     */
+    public function eligibleCompanyMemberships(): Collection
+    {
+        return $this->activeMemberships()
+            ->with(['role', 'company'])
+            ->whereHas('company', static function ($query): void {
+                $query->whereIn('status', [
+                    CompanyStatus::Pending->value,
+                    CompanyStatus::Active->value,
+                ]);
+            })
+            ->orderBy('id')
+            ->get();
     }
 
     public function canAccessPanel(Panel $panel): bool

@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Company\Http\Middleware\EnsureCompanyCanOperate;
+use App\Modules\Company\Http\Middleware\EnsureCompanyPermission;
+use App\Modules\Company\Http\Middleware\EnsureCompanyRole;
 use App\Modules\Identity\Http\Middleware\EnsureEmailIsVerified;
 use App\Modules\Identity\Http\Middleware\EnsurePortalAccess;
 use App\Modules\Identity\Http\Middleware\EnsureUserHasRole;
@@ -22,8 +24,6 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Exceptions\InvalidSignatureException;
 use Laravel\Sanctum\Http\Middleware\AuthenticateSession as SanctumAuthenticateSession;
 use Spatie\Permission\Exceptions\UnauthorizedException as SpatieUnauthorizedException;
-use Spatie\Permission\Middleware\PermissionMiddleware;
-use Spatie\Permission\Middleware\RoleOrPermissionMiddleware;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -45,10 +45,13 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->alias([
+            // Platform-level role middleware ONLY (e.g. `role:super_admin`).
+            // Never use global Spatie middleware for company staff roles or
+            // permissions — use `company.role:` and `company.permission:` instead.
             'role' => EnsureUserHasRole::class,
-            'permission' => PermissionMiddleware::class,
-            'role_or_permission' => RoleOrPermissionMiddleware::class,
             'company.active' => EnsureCompanyCanOperate::class,
+            'company.permission' => EnsureCompanyPermission::class,
+            'company.role' => EnsureCompanyRole::class,
             'portal' => EnsurePortalAccess::class,
             'verified' => EnsureEmailIsVerified::class,
         ]);

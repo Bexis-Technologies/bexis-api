@@ -50,19 +50,21 @@ final class InertiaAppTest extends TestCase
     public function test_the_root_url_redirects_signed_in_users_to_their_role_portal(): void
     {
         $company = Company::factory()->active()->create();
-        $employer = User::factory()->owner()->create(['company_id' => $company->id]);
+        $employer = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
         $candidate = User::factory()->candidate()->create();
         $superAdmin = User::factory()->superAdmin()->create();
 
         $this->actingAs($employer)->get('/')->assertRedirect(route('employer.dashboard'));
+        $this->flushSession();
         $this->actingAs($candidate)->get('/')->assertRedirect(route('candidate.dashboard'));
+        $this->flushSession();
         $this->actingAs($superAdmin)->get('/')->assertRedirect('/admin');
     }
 
     public function test_a_user_can_sign_in_with_a_session(): void
     {
         $company = Company::factory()->active()->create();
-        $user = User::factory()->owner()->create(['company_id' => $company->id]);
+        $user = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
 
         $this->post('/login', [
             'email' => $user->email,
@@ -97,7 +99,7 @@ final class InertiaAppTest extends TestCase
     public function test_a_signed_in_employer_sees_the_employer_dashboard_with_their_company(): void
     {
         $company = Company::factory()->active()->create();
-        $user = User::factory()->owner()->create(['company_id' => $company->id]);
+        $user = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
 
         $this->actingAs($user)
             ->get('/employer/dashboard')

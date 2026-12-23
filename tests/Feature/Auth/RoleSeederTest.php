@@ -136,13 +136,16 @@ final class RoleSeederTest extends TestCase
         $this->assertFalse($candidate->hasPermissionTo(PermissionEnum::CompanyView->value));
         $this->assertFalse($founder->hasPermissionTo(PermissionEnum::CandidateProfileView->value));
 
-        // 7. Independent exact counts for all 6 roles (catches accidental additions/removals in RoleName::permissions()).
-        $this->assertCount(34, $founder->permissions);
-        $this->assertCount(14, $admin->permissions);
+        // 7. Company-admin global password reset capability is removed (password recovery is owner-controlled).
+        $this->assertFalse(Permission::query()->where('name', 'account.reset_password')->exists());
+
+        // 8. Independent exact counts for all 6 roles (catches accidental additions/removals in RoleName::permissions()).
+        $this->assertCount(33, $founder->permissions);
+        $this->assertCount(13, $admin->permissions);
         $this->assertCount(24, $hrManager->permissions);
         $this->assertCount(16, $recruiter->permissions);
         $this->assertCount(9, $candidate->permissions);
-        $this->assertCount(43, Permission::query()->get());
+        $this->assertCount(42, Permission::query()->get());
     }
 
     public function test_invitable_roles_exclude_super_admin_company_owner_and_candidate(): void

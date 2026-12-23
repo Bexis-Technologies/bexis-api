@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * scope, because Super Admins must be able to read across companies. Use
  * `forCompany()` explicitly in queries and policies:
  *
- *     JobPost::query()->forCompany($user->company_id)->get();
+ *     JobPost::query()->forCompany($membership->company_id)->get();
  *
  * Do not add a global scope: it would silently hide rows from Filament and
  * from platform-level reporting.
