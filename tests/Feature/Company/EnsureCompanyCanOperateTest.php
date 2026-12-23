@@ -9,6 +9,7 @@ use App\Modules\Identity\Enums\MembershipStatus;
 use App\Modules\Identity\Enums\Permission;
 use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\ActiveCompanyContext;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
@@ -66,7 +67,14 @@ final class EnsureCompanyCanOperateTest extends TestCase
         $company = Company::factory()->active()->create();
         $hrManager = User::factory()->memberOf($company, RoleName::HrManager)->create();
 
+        // Without an explicit active_company_id in session, authorization middleware fails closed (no silent fallback).
         $this->actingAs($hrManager)
+            ->get('/_test/company-operational')
+            ->assertForbidden();
+
+        // With an explicit, verified active_company_id in session, operational access is granted.
+        $this->actingAs($hrManager)
+            ->withSession([ActiveCompanyContext::SESSION_KEY => $company->id])
             ->get('/_test/company-operational')
             ->assertOk();
 
@@ -89,6 +97,7 @@ final class EnsureCompanyCanOperateTest extends TestCase
 
             $this->flushSession();
             $this->actingAs($owner, 'web')
+                ->withSession([ActiveCompanyContext::SESSION_KEY => $company->id])
                 ->get('/_test/company-operational')
                 ->assertForbidden();
 

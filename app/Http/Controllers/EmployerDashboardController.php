@@ -31,6 +31,7 @@ final class EmployerDashboardController extends Controller
             $request,
             $user,
             requirePortalEligibleCompany: true,
+            allowFallback: true,
         );
         $company = $membership?->company;
 

@@ -196,6 +196,18 @@ final class UserPolicyAndIsolationTest extends TestCase
             $this->assertFalse($actor->can('suspend', $membershipB));
             $this->assertFalse($actor->can('remove', $membershipB));
         }
+
+        // Dual-company actor: Founder in Company A, Recruiter in Company B.
+        // Ownership in Company A must NEVER grant team management authority in Company B.
+        $founderInARecruiterInB = User::factory()
+            ->memberOf($companyA, RoleName::CompanyOwner)
+            ->memberOf($companyB, RoleName::Recruiter)
+            ->create();
+
+        $this->assertTrue($founderInARecruiterInB->can('view', $membershipB));
+        $this->assertFalse($founderInARecruiterInB->can('assignRole', [$membershipB, RoleName::HrManager]));
+        $this->assertFalse($founderInARecruiterInB->can('suspend', $membershipB));
+        $this->assertFalse($founderInARecruiterInB->can('remove', $membershipB));
     }
 
     public function test_super_admin_target_is_protected_from_all_company_roles_and_candidates(): void

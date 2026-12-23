@@ -32,8 +32,7 @@ final class RegisterCompanyTest extends TestCase
     {
         parent::setUp();
 
-        // assignRole() throws unless the Spatie role already exists, so the
-        // reference-data seeder must run against the fresh database.
+        // RoleSeeder seeds the canonical roles referenced by company_memberships.role_id.
         $this->seed(RoleSeeder::class);
     }
 

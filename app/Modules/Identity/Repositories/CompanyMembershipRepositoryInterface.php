@@ -29,4 +29,23 @@ interface CompanyMembershipRepositoryInterface
     public function findActiveForUserAndCompany(User $user, Company|int $company): ?CompanyMembership;
 
     public function countActiveOwners(Company|int $company): int;
+
+    /**
+     * Atomically updates an active membership's company role under a company
+     * row lock, rejecting non-company roles and preserving at least one active
+     * CompanyOwner regardless of actor (including SuperAdmin).
+     */
+    public function changeRole(CompanyMembership $membership, RoleName $newRole): CompanyMembership;
+
+    /**
+     * Atomically suspends an active membership under a company row lock while
+     * preserving at least one active CompanyOwner regardless of actor.
+     */
+    public function suspend(CompanyMembership $membership): CompanyMembership;
+
+    /**
+     * Atomically removes an active membership under a company row lock while
+     * preserving at least one active CompanyOwner regardless of actor.
+     */
+    public function remove(CompanyMembership $membership): CompanyMembership;
 }

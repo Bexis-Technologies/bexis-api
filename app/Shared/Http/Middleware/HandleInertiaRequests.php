@@ -64,15 +64,33 @@ final class HandleInertiaRequests extends Middleware
 
         $isSuperAdmin = $user->isSuperAdmin();
         $hasCandidateProfile = $user->hasActiveCandidateProfile();
-        $eligibleMemberships = $user->eligibleCompanyMemberships();
-        $activeMembership = $this->companyContext->resolveForRequest(
-            $request,
-            $user,
-            requirePortalEligibleCompany: true,
-        );
 
+        if ($isSuperAdmin) {
+            return [
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'company_id' => null,
+                    'email_verified' => $user->hasVerifiedEmail(),
+                    'is_super_admin' => true,
+                    'has_candidate_profile' => $hasCandidateProfile,
+                    'roles' => [RoleName::SuperAdmin->value],
+                    'permissions' => [],
+                ],
+                'active_context' => [
+                    'portal' => 'admin',
+                    'company_id' => null,
+                    'membership_id' => null,
+                    'role' => RoleName::SuperAdmin->value,
+                    'permissions' => [],
+                ],
+                'memberships' => [],
+            ];
+        }
+
+        $eligibleMemberships = $user->eligibleCompanyMemberships();
         $isCandidatePath = $request->is('candidate') || $request->is('candidate/*');
-        $isEmployerPath = $request->is('employer') || $request->is('employer/*');
 
         $portal = null;
         $contextCompanyId = null;
@@ -81,29 +99,33 @@ final class HandleInertiaRequests extends Middleware
         $roles = [];
         $permissions = [];
 
-        if ($isSuperAdmin) {
-            $portal = 'admin';
-            $contextRole = RoleName::SuperAdmin->value;
-            $roles = [RoleName::SuperAdmin->value];
-        } elseif ($isCandidatePath && $hasCandidateProfile) {
+        if ($isCandidatePath && $hasCandidateProfile) {
+            // Do not resolve or mutate active_company_id on Candidate routes.
             $portal = PortalRedirectResolver::PORTAL_CANDIDATE;
             $contextRole = RoleName::Candidate->value;
             $roles = [RoleName::Candidate->value];
             $permissions = $user->candidateProfile?->permissionNames() ?? [];
-        } elseif (($isEmployerPath || ! $hasCandidateProfile) && $activeMembership instanceof CompanyMembership) {
-            $portal = PortalRedirectResolver::PORTAL_EMPLOYER;
-            $contextCompanyId = $activeMembership->company_id;
-            $contextMembershipId = $activeMembership->getKey();
-            $contextRole = $activeMembership->role?->name;
-            $roles = $contextRole !== null ? [$contextRole] : [];
-            $permissions = $activeMembership->permissionNames();
-        } elseif ($activeMembership instanceof CompanyMembership) {
-            $portal = PortalRedirectResolver::PORTAL_EMPLOYER;
-            $contextCompanyId = $activeMembership->company_id;
-            $contextMembershipId = $activeMembership->getKey();
-            $contextRole = $activeMembership->role?->name;
-            $roles = $contextRole !== null ? [$contextRole] : [];
-            $permissions = $activeMembership->permissionNames();
+        } elseif ($eligibleMemberships->isNotEmpty()) {
+            $activeMembership = $this->companyContext->resolveForRequest(
+                $request,
+                $user,
+                requirePortalEligibleCompany: true,
+                allowFallback: true,
+            );
+
+            if ($activeMembership instanceof CompanyMembership) {
+                $portal = PortalRedirectResolver::PORTAL_EMPLOYER;
+                $contextCompanyId = $activeMembership->company_id;
+                $contextMembershipId = $activeMembership->getKey();
+                $contextRole = $activeMembership->role?->name;
+                $roles = $contextRole !== null ? [$contextRole] : [];
+                $permissions = $activeMembership->permissionNames();
+            } elseif ($hasCandidateProfile) {
+                $portal = PortalRedirectResolver::PORTAL_CANDIDATE;
+                $contextRole = RoleName::Candidate->value;
+                $roles = [RoleName::Candidate->value];
+                $permissions = $user->candidateProfile?->permissionNames() ?? [];
+            }
         } elseif ($hasCandidateProfile) {
             $portal = PortalRedirectResolver::PORTAL_CANDIDATE;
             $contextRole = RoleName::Candidate->value;
@@ -118,7 +140,7 @@ final class HandleInertiaRequests extends Middleware
                 'email' => $user->email,
                 'company_id' => $contextCompanyId,
                 'email_verified' => $user->hasVerifiedEmail(),
-                'is_super_admin' => $isSuperAdmin,
+                'is_super_admin' => false,
                 'has_candidate_profile' => $hasCandidateProfile,
                 'roles' => $roles,
                 'permissions' => $permissions,

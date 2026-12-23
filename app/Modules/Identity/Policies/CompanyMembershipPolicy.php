@@ -20,8 +20,10 @@ use App\Modules\Identity\Models\User;
  * IMPORTANT (Domain Invariant Boundary): Because `SuperAdmin` bypasses policies
  * via Gate::before in IdentityServiceProvider, business invariants — preserving
  * at least one active CompanyOwner per company and forbidding assigning
- * Candidate/SuperAdmin roles to company memberships — MUST ALSO be enforced
- * inside team-management Actions when those Actions execute.
+ * Candidate/SuperAdmin roles to company memberships — are ALSO enforced
+ * transactionally with row locking in `EloquentCompanyMembershipRepository`
+ * (`changeRole`, `suspend`, `remove`) and via defense-in-depth model guards on
+ * `CompanyMembership`.
  */
 final class CompanyMembershipPolicy
 {

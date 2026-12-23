@@ -9,13 +9,21 @@ use App\Modules\Company\Models\Company;
 use App\Modules\Identity\Enums\MembershipStatus;
 use App\Modules\Identity\Enums\Permission;
 use App\Modules\Identity\Enums\RoleName;
+use App\Modules\Identity\Http\Resources\UserResource;
+use App\Modules\Identity\Models\CompanyMembership;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Repositories\CompanyMembershipRepositoryInterface;
 use App\Modules\Identity\Support\ActiveCompanyContext;
 use Database\Seeders\RoleSeeder;
+use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia as Assert;
+use InvalidArgumentException;
 use Laravel\Sanctum\Sanctum;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
@@ -43,11 +51,28 @@ final class MultiCompanyMembershipTest extends TestCase
         Route::middleware(['web', 'auth', 'company.permission:'.Permission::CompanySettings->value])
             ->post('/_test/companies/{company}/settings', static fn (Company $company) => response()->json(['company_id' => $company->id]));
 
+        // Non-model-bound {company} route to test strict scalar parameter validation (H-2).
+        Route::middleware(['web', 'auth', 'company.permission:'.Permission::CompanySettings->value])
+            ->post('/_test/raw-companies/{company}/settings', static fn (string $company) => response()->json(['company' => $company]));
+
+        // Session-resolved web routes without {company} param to test fail-closed stale session handling (H-1).
+        Route::middleware(['web', 'auth', 'company.active'])
+            ->post('/_test/session-operational', static fn () => response()->json(['ok' => true]));
+
+        Route::middleware(['web', 'auth', 'company.permission:'.Permission::CompanySettings->value])
+            ->post('/_test/session-settings', static fn () => response()->json(['ok' => true]));
+
+        Route::middleware(['web', 'auth', 'company.role:'.RoleName::CompanyOwner->value])
+            ->post('/_test/session-owner-only', static fn () => response()->json(['ok' => true]));
+
         Route::middleware(['api', 'auth:sanctum', 'company.active', 'company.permission:'.Permission::JobsPublish->value])
             ->post('/api/_test/companies/{company}/publish', static fn (Company $company) => response()->json(['success' => true, 'company_id' => $company->id]));
 
         Route::middleware(['api', 'auth:sanctum', 'company.active'])
             ->get('/api/_test/no-explicit-company', static fn () => response()->json(['success' => true]));
+
+        Route::middleware(['api', 'auth:sanctum', 'company.permission:'.Permission::CompanySettings->value])
+            ->post('/api/_test/raw-companies/{company}/settings', static fn (string $company) => response()->json(['company' => $company]));
     }
 
     public function test_one_user_can_hold_independent_roles_across_three_companies_and_a_candidate_profile_without_leakage(): void
@@ -256,5 +281,309 @@ final class MultiCompanyMembershipTest extends TestCase
         $this->assertDatabaseHas('candidate_profiles', ['user_id' => $user->id, 'status' => 'active']);
         $this->assertDatabaseMissing('company_memberships', ['user_id' => $user->id, 'company_id' => $companyA->id]);
         $this->assertDatabaseHas('company_memberships', ['user_id' => $user->id, 'company_id' => $companyB->id]);
+    }
+
+    public function test_stale_or_revoked_session_company_fails_closed_on_authorization_middleware_without_fallback_or_session_mutation(): void
+    {
+        $companyA = Company::factory()->active()->create(['name' => 'Alpha Corp']);
+        $companyB = Company::factory()->active()->create(['name' => 'Beta Corp']);
+
+        // User is Recruiter in Company A and Founder (CompanyOwner) in Company B.
+        $user = User::factory()
+            ->memberOf($companyA, RoleName::Recruiter)
+            ->memberOf($companyB, RoleName::CompanyOwner)
+            ->create();
+
+        // Suspend membership in Company A while active_company_id still points to Company A.
+        $user->memberships()
+            ->where('company_id', $companyA->id)
+            ->update(['status' => MembershipStatus::Suspended->value, 'suspended_at' => now()]);
+
+        // All three authorization middlewares MUST fail closed (403) instead of pivoting to Company B,
+        // and MUST NOT mutate active_company_id in the session.
+        foreach (['/_test/session-operational', '/_test/session-settings', '/_test/session-owner-only'] as $uri) {
+            $this->actingAs($user)
+                ->withSession([ActiveCompanyContext::SESSION_KEY => $companyA->id])
+                ->post($uri)
+                ->assertForbidden()
+                ->assertSessionHas(ActiveCompanyContext::SESSION_KEY, $companyA->id);
+        }
+
+        // Unauthorized context switch attempt must also leave existing active_company_id untouched.
+        $this->actingAs($user)
+            ->withSession([ActiveCompanyContext::SESSION_KEY => $companyB->id])
+            ->post('/employer/context', ['company_id' => $companyA->id])
+            ->assertForbidden()
+            ->assertSessionHas(ActiveCompanyContext::SESSION_KEY, $companyB->id);
+
+        // Missing or malformed session active_company_id fails closed on authorization routes.
+        foreach ([null, '0', '-1', '1.5', '1e2', '01', 'abc'] as $badSessionValue) {
+            $session = $badSessionValue === null ? [] : [ActiveCompanyContext::SESSION_KEY => $badSessionValue];
+
+            $this->flushSession();
+            $response = $this->actingAs($user)
+                ->withSession($session)
+                ->post('/_test/session-operational')
+                ->assertForbidden();
+
+            if ($badSessionValue === null) {
+                $response->assertSessionMissing(ActiveCompanyContext::SESSION_KEY);
+            } else {
+                $response->assertSessionHas(ActiveCompanyContext::SESSION_KEY, $badSessionValue);
+            }
+        }
+    }
+
+    public function test_malformed_route_company_parameter_and_header_fail_closed_without_fallthrough(): void
+    {
+        $companyA = Company::factory()->active()->create();
+        $user = User::factory()->memberOf($companyA, RoleName::CompanyOwner)->create();
+
+        $malformedIds = ['0', '-1', '1.5', '1e2', '01', 'abc'];
+
+        // Even with BOTH a valid X-Company-Id header AND valid session active_company_id,
+        // malformed {company} route parameters must fail closed (never fall through).
+        foreach ($malformedIds as $badId) {
+            $this->actingAs($user)
+                ->withSession([ActiveCompanyContext::SESSION_KEY => $companyA->id])
+                ->withHeader(ActiveCompanyContext::HEADER_NAME, (string) $companyA->id)
+                ->post("/_test/raw-companies/{$badId}/settings")
+                ->assertForbidden()
+                ->assertSessionHas(ActiveCompanyContext::SESSION_KEY, $companyA->id);
+
+            Sanctum::actingAs($user);
+            $this->withHeader(ActiveCompanyContext::HEADER_NAME, (string) $companyA->id)
+                ->postJson("/api/_test/raw-companies/{$badId}/settings")
+                ->assertForbidden();
+        }
+
+        // Valid strict positive integer string succeeds on the same route.
+        $this->actingAs($user)
+            ->post("/_test/raw-companies/{$companyA->id}/settings")
+            ->assertOk();
+
+        // Malformed X-Company-Id headers must fail closed and never fall back to web session.
+        foreach (['', '   ', '0', '-1', '1.5', '1e2', '01', 'abc'] as $badHeader) {
+            $this->actingAs($user)
+                ->withSession([ActiveCompanyContext::SESSION_KEY => $companyA->id])
+                ->withHeader(ActiveCompanyContext::HEADER_NAME, $badHeader)
+                ->post('/_test/session-operational')
+                ->assertForbidden()
+                ->assertSessionHas(ActiveCompanyContext::SESSION_KEY, $companyA->id);
+
+            Sanctum::actingAs($user);
+            $this->withHeader(ActiveCompanyContext::HEADER_NAME, $badHeader)
+                ->getJson('/api/_test/no-explicit-company')
+                ->assertForbidden();
+        }
+    }
+
+    public function test_membership_mutation_invariants_protect_valid_company_roles_and_last_active_owner_even_under_super_admin(): void
+    {
+        $companyA = Company::factory()->active()->create();
+        $companyB = Company::factory()->active()->create();
+
+        $superAdmin = User::factory()->superAdmin()->create();
+        $ownerA1 = User::factory()->memberOf($companyA, RoleName::CompanyOwner)->create();
+        $recruiterA = User::factory()->memberOf($companyA, RoleName::Recruiter)->create();
+        $ownerB1 = User::factory()->memberOf($companyB, RoleName::CompanyOwner)->create();
+
+        /** @var CompanyMembershipRepositoryInterface $repository */
+        $repository = app(CompanyMembershipRepositoryInterface::class);
+
+        /** @var CompanyMembership $ownerA1Membership */
+        $ownerA1Membership = $ownerA1->activeMembershipFor($companyA);
+        /** @var CompanyMembership $recruiterAMembership */
+        $recruiterAMembership = $recruiterA->activeMembershipFor($companyA);
+        /** @var CompanyMembership $ownerB1Membership */
+        $ownerB1Membership = $ownerB1->activeMembershipFor($companyB);
+
+        // Authenticate as SuperAdmin (bypasses Laravel policies via Gate::before) — domain invariants MUST still hold!
+        $this->actingAs($superAdmin);
+
+        // 1) Non-company roles (Candidate, SuperAdmin) can NEVER be assigned to CompanyMembership.
+        foreach ([RoleName::Candidate, RoleName::SuperAdmin] as $invalidRole) {
+            try {
+                $repository->changeRole($recruiterAMembership, $invalidRole);
+                $this->fail("Expected InvalidArgumentException for role [{$invalidRole->value}].");
+            } catch (InvalidArgumentException) {
+                // Expected.
+            }
+
+            $invalidRoleModel = Role::findByName($invalidRole->value, 'web');
+            try {
+                $recruiterAMembership->forceFill(['role_id' => $invalidRoleModel->id])->save();
+                $this->fail("Expected model guard InvalidArgumentException for role [{$invalidRole->value}].");
+            } catch (InvalidArgumentException) {
+                // Expected.
+            }
+        }
+
+        // 2) Sole active owner in Company A cannot be demoted, suspended, removed, or deleted (even though Company B has an owner).
+        foreach ([
+            fn () => $repository->changeRole($ownerA1Membership, RoleName::Administrator),
+            fn () => $repository->suspend($ownerA1Membership),
+            fn () => $repository->remove($ownerA1Membership),
+            fn () => $ownerA1Membership->delete(),
+        ] as $operation) {
+            try {
+                $operation();
+                $this->fail('Expected DomainException protecting last active company owner.');
+            } catch (DomainException) {
+                // Expected.
+            }
+        }
+
+        $this->assertTrue($ownerA1Membership->fresh()->isActive());
+        $this->assertTrue($ownerA1Membership->fresh()->isCompanyOwner());
+
+        // 3) Cross-company isolation: Company A's owner never satisfies Company B's last-owner requirement.
+        try {
+            $repository->remove($ownerB1Membership);
+            $this->fail('Expected DomainException protecting Company B sole active owner.');
+        } catch (DomainException) {
+            // Expected.
+        }
+
+        // 4) Adding a second active owner allows demoting/removing the first owner,
+        //    and immediately blocks removing the remaining owner (serializing last-two-owner mutations).
+        $ownerA2 = User::factory()->memberOf($companyA, RoleName::CompanyOwner)->create();
+        /** @var CompanyMembership $ownerA2Membership */
+        $ownerA2Membership = $ownerA2->activeMembershipFor($companyA);
+
+        $removedFirst = $repository->remove($ownerA1Membership);
+        $this->assertSame(MembershipStatus::Removed, $removedFirst->status);
+        $this->assertNotNull($removedFirst->removed_at);
+
+        // Second concurrent/sequential attempt on the remaining owner MUST fail.
+        try {
+            $repository->remove($ownerA2Membership);
+            $this->fail('Expected DomainException when attempting to remove the remaining active owner.');
+        } catch (DomainException) {
+            // Expected.
+        }
+
+        $this->assertSame(1, $repository->countActiveOwners($companyA));
+
+        // 5) Valid role change, suspension, and inactive-membership mutation refusal.
+        $promoted = $repository->changeRole($recruiterAMembership, RoleName::HrManager);
+        $this->assertTrue($promoted->hasRole(RoleName::HrManager));
+
+        $suspended = $repository->suspend($promoted);
+        $this->assertSame(MembershipStatus::Suspended, $suspended->status);
+        $this->assertNotNull($suspended->suspended_at);
+
+        try {
+            $repository->changeRole($suspended, RoleName::Recruiter);
+            $this->fail('Expected DomainException when mutating an inactive membership.');
+        } catch (DomainException) {
+            // Expected.
+        }
+    }
+
+    public function test_user_resource_hides_orphaned_legacy_spatie_roles_and_keeps_multi_company_roles_contextual(): void
+    {
+        $companyA = Company::factory()->active()->create();
+        $companyB = Company::factory()->active()->create();
+        $companyC = Company::factory()->active()->create();
+
+        // 1) Legacy user with an untouched global company role pivot in model_has_roles and zero memberships.
+        $anomalous = User::factory()->create();
+        $recruiterRole = Role::findByName(RoleName::Recruiter->value, 'web');
+        DB::table('model_has_roles')->insert([
+            'role_id' => $recruiterRole->id,
+            'model_type' => User::class,
+            'model_id' => $anomalous->id,
+        ]);
+
+        $anomalousPayload = (new UserResource($anomalous->fresh()))->toArray(Request::create('/api/v1/email/verify', 'POST'));
+        $this->assertSame([], $anomalousPayload['roles']);
+
+        // 2) Single-company user retains legacy /api/v1 compatibility without X-Company-Id.
+        $singleOwner = User::factory()->memberOf($companyA, RoleName::CompanyOwner)->create();
+        $singlePayload = (new UserResource($singleOwner))->toArray(Request::create('/api/v1/register', 'POST'));
+        $this->assertSame([RoleName::CompanyOwner->value], $singlePayload['roles']);
+
+        // 3) Multi-company + Candidate user does NOT get a flattened union without explicit company context.
+        $multiUser = User::factory()
+            ->candidate()
+            ->memberOf($companyA, RoleName::Administrator)
+            ->memberOf($companyB, RoleName::Recruiter)
+            ->create();
+
+        $noContextPayload = (new UserResource($multiUser))->toArray(Request::create('/api/v1/email/verify', 'POST'));
+        $this->assertSame([RoleName::Candidate->value], $noContextPayload['roles']);
+
+        // With explicit X-Company-Id for Company A -> only Company A's role (+ candidate).
+        $companyARequest = Request::create('/api/v1/email/verify', 'POST');
+        $companyARequest->headers->set(ActiveCompanyContext::HEADER_NAME, (string) $companyA->id);
+        $companyAPayload = (new UserResource($multiUser))->toArray($companyARequest);
+        $this->assertEqualsCanonicalizing(
+            [RoleName::Administrator->value, RoleName::Candidate->value],
+            $companyAPayload['roles'],
+        );
+
+        // With explicit X-Company-Id for Company B -> only Company B's role (+ candidate).
+        $companyBRequest = Request::create('/api/v1/email/verify', 'POST');
+        $companyBRequest->headers->set(ActiveCompanyContext::HEADER_NAME, (string) $companyB->id);
+        $companyBPayload = (new UserResource($multiUser))->toArray($companyBRequest);
+        $this->assertEqualsCanonicalizing(
+            [RoleName::Recruiter->value, RoleName::Candidate->value],
+            $companyBPayload['roles'],
+        );
+
+        // With explicit X-Company-Id for unauthorized Company C -> zero company roles leaked.
+        $companyCRequest = Request::create('/api/v1/email/verify', 'POST');
+        $companyCRequest->headers->set(ActiveCompanyContext::HEADER_NAME, (string) $companyC->id);
+        $companyCPayload = (new UserResource($multiUser))->toArray($companyCRequest);
+        $this->assertSame([RoleName::Candidate->value], $companyCPayload['roles']);
+
+        // 4) Eager-loaded activeMemberships are reused without issuing a fresh company_memberships query.
+        $loadedSingle = User::query()->with(['activeMemberships.role', 'candidateProfile', 'roles'])->findOrFail($singleOwner->id);
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $loadedPayload = (new UserResource($loadedSingle))->toArray(Request::create('/api/v1/email/verify', 'POST'));
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $this->assertSame([RoleName::CompanyOwner->value], $loadedPayload['roles']);
+        $this->assertSame(0, count($queries));
+
+        // 5) Platform SuperAdmin still reports super_admin.
+        $superAdmin = User::factory()->superAdmin()->create();
+        $superPayload = (new UserResource($superAdmin))->toArray(Request::create('/api/v1/email/verify', 'POST'));
+        $this->assertSame([RoleName::SuperAdmin->value], $superPayload['roles']);
+    }
+
+    public function test_candidate_routes_and_super_admin_do_not_mutate_active_company_session_in_inertia(): void
+    {
+        $companyA = Company::factory()->active()->create();
+        $dualUser = User::factory()
+            ->candidate()
+            ->memberOf($companyA, RoleName::HrManager)
+            ->create();
+
+        // Visiting Candidate portal must NOT write active_company_id into session.
+        $this->actingAs($dualUser)
+            ->get('/candidate/dashboard')
+            ->assertOk()
+            ->assertSessionMissing(ActiveCompanyContext::SESSION_KEY)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('auth.active_context.portal', 'candidate')
+                ->where('auth.user.company_id', null)
+            );
+
+        // SuperAdmin receives clean platform admin context with no tenant memberships resolved.
+        $superAdmin = User::factory()->superAdmin()->create();
+        $this->flushSession();
+        $this->actingAs($superAdmin)
+            ->get('/employer/dashboard')
+            ->assertOk()
+            ->assertSessionMissing(ActiveCompanyContext::SESSION_KEY)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('auth.active_context.portal', 'admin')
+                ->where('auth.user.is_super_admin', true)
+                ->where('auth.memberships', [])
+            );
     }
 }

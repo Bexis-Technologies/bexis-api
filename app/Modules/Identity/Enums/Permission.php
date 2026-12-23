@@ -8,8 +8,18 @@ namespace App\Modules\Identity\Enums;
  * Every capability in the system, dot-namespaced by domain.
  *
  * These are seeded into spatie/laravel-permission by RoleSeeder and assigned to
- * roles via RoleName::permissions(). At the call site you check them with
- * $user->can('company.update') or the `can:` route middleware.
+ * roles via RoleName::permissions().
+ *
+ * Evaluation boundaries (multi-company membership architecture):
+ * - Company permissions MUST be evaluated against the target company's active
+ *   `CompanyMembership` via `CompanyPolicy`, `CompanyMembershipPolicy`,
+ *   `$user->hasCompanyPermission($company, Permission::...)`, or the
+ *   `company.permission:` route middleware — NEVER via global `$user->can('company.*')`
+ *   or global Spatie `permission:` middleware.
+ * - Candidate permissions are evaluated strictly against the user's own active
+ *   `CandidateProfile` (`$user->candidateProfile?->hasPermission(Permission::...)`).
+ * - Platform administration (`super_admin`) bypasses policies via `Gate::before`
+ *   and uses platform-only `role:super_admin` route middleware.
  *
  * The string values ARE the identifiers stored in the `permissions` table, so
  * treat them as stable — renaming one is a data change, not just a code change.

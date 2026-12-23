@@ -11,14 +11,13 @@ use Illuminate\Support\Facades\Auth;
 use Spatie\Permission\Middleware\RoleMiddleware;
 
 /**
- * Wraps Spatie's RoleMiddleware so SuperAdmin bypass behaves consistently
- * across `role:`, `permission:`, and `role_or_permission:` route middleware.
+ * Platform-role-only middleware (`role:super_admin`) wrapping Spatie's
+ * RoleMiddleware so SuperAdmin access works consistently on platform routes.
  *
- * Spatie's PermissionMiddleware and RoleOrPermissionMiddleware delegate to
- * `$user->canAny(...)` (which runs IdentityServiceProvider's Gate::before
- * SuperAdmin bypass), whereas RoleMiddleware calls `$user->hasAnyRole(...)`
- * directly. Allowing SuperAdmin through here aligns `role:` without weakening
- * role enforcement for any non-SuperAdmin user.
+ * IMPORTANT: Do NOT use `role:` for company staff roles (`company_owner`,
+ * `administrator`, `hr_manager`, `recruiter`). Company roles live on
+ * `company_memberships.role_id` and MUST be enforced per company via
+ * `company.role:` or `company.permission:`.
  */
 final class EnsureUserHasRole extends RoleMiddleware
 {
