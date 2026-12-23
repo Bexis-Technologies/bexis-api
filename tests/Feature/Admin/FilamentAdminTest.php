@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Admin;
 
+use App\Modules\Company\Models\Company;
 use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Waitlist\Enums\WaitlistType;
@@ -30,7 +31,8 @@ final class FilamentAdminTest extends TestCase
 
     public function test_a_non_admin_user_cannot_access_filament(): void
     {
-        $user = User::factory()->owner()->create();
+        $company = Company::factory()->active()->create();
+        $user = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
 
         $this->actingAs($user)
             ->get('/admin')

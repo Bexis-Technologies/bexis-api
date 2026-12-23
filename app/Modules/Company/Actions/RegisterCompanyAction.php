@@ -9,6 +9,7 @@ use App\Modules\Company\Data\RegisteredCompany;
 use App\Modules\Company\Events\CompanyRegistered;
 use App\Modules\Company\Repositories\CompanyRepositoryInterface;
 use App\Modules\Identity\Enums\RoleName;
+use App\Modules\Identity\Repositories\CompanyMembershipRepositoryInterface;
 use App\Modules\Identity\Repositories\UserRepositoryInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -16,19 +17,16 @@ use Illuminate\Support\Str;
 /**
  * Registers a new company and its first owner in a single transaction.
  *
- * This is the "one transaction" invariant: generate a unique slug, create the
- * company (born `pending`), create the owner through the company relationship,
- * grant it the company_owner role, and mint an API token. If any step throws,
- * the whole thing rolls back — there is never a company without an owner.
- *
- * Authorization is not checked here. Registration is public, and the HTTP layer
- * (the Form Request) is the only place that decides who may call this.
+ * Creates the Company, the User identity, and an active `CompanyMembership`
+ * with the canonical `company_owner` role (`role_id` FK), plus an optional
+ * Sanctum API token. Does NOT automatically create a CandidateProfile.
  */
 final class RegisterCompanyAction
 {
     public function __construct(
         private readonly CompanyRepositoryInterface $companies,
         private readonly UserRepositoryInterface $users,
+        private readonly CompanyMembershipRepositoryInterface $memberships,
     ) {}
 
     public function execute(RegisterCompanyData $data, bool $issueApiToken = true): RegisteredCompany
@@ -44,15 +42,21 @@ final class RegisterCompanyAction
                 'country' => $data->country,
             ]);
 
-            $owner = $this->users->createForCompany($company, [
+            $owner = $this->users->create([
                 'name' => $data->name,
                 'email' => $data->email,
                 'password' => $data->password,
                 'job_title' => $data->jobTitle,
             ]);
 
-            // Privilege is assigned by the server, never taken from the request.
-            $owner->assignRole(RoleName::CompanyOwner->value);
+            // Privilege is assigned by the server via CompanyMembership (role_id FK),
+            // never taken from request input and never stored as a global User role.
+            $this->memberships->create(
+                user: $owner,
+                company: $company,
+                role: RoleName::CompanyOwner,
+                jobTitle: $data->jobTitle,
+            );
 
             $token = $issueApiToken ? $owner->createToken('api')->plainTextToken : '';
 

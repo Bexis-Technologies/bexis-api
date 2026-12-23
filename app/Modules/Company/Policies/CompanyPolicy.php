@@ -11,63 +11,55 @@ use App\Modules\Identity\Models\User;
 /**
  * Authorisation for a company record.
  *
- * Tenancy rule: a user may only act on the company they belong to
- * (users.company_id) and must never be a Candidate. Super Admins bypass this
- * via the Gate::before hook in IdentityServiceProvider, so no special case is
- * needed here.
+ * Tenancy & role rule: every ability resolves the actor's active
+ * `CompanyMembership` for THIS specific company and evaluates the permission
+ * strictly against that membership's canonical `role_id`.
  *
- * Every ability enforces BOTH company membership AND the corresponding Spatie
- * permission from RoleName::permissions(), keeping RoleName + Permission as
- * the single source of truth instead of duplicating role arrays.
+ * - Holding a CandidateProfile never blocks company staff access.
+ * - Holding a higher role in Company A never grants permissions in Company B.
+ * - Super Admins bypass policy checks via Gate::before in IdentityServiceProvider.
  */
 final class CompanyPolicy
 {
     public function view(User $user, Company $company): bool
     {
-        return $this->belongsToCompany($user, $company)
-            && $user->checkPermissionTo(Permission::CompanyView->value);
+        return $this->hasCompanyPermission($user, $company, Permission::CompanyView);
     }
 
     public function update(User $user, Company $company): bool
     {
-        return $this->belongsToCompany($user, $company)
-            && $user->checkPermissionTo(Permission::CompanyUpdate->value);
+        return $this->hasCompanyPermission($user, $company, Permission::CompanyUpdate);
     }
 
     public function manageSettings(User $user, Company $company): bool
     {
-        return $this->belongsToCompany($user, $company)
-            && $user->checkPermissionTo(Permission::CompanySettings->value);
+        return $this->hasCompanyPermission($user, $company, Permission::CompanySettings);
     }
 
     public function viewIntelligence(User $user, Company $company): bool
     {
-        return $this->belongsToCompany($user, $company)
-            && $user->checkPermissionTo(Permission::CompanyIntelligenceView->value);
+        return $this->hasCompanyPermission($user, $company, Permission::CompanyIntelligenceView);
     }
 
     public function updateIntelligence(User $user, Company $company): bool
     {
-        return $this->belongsToCompany($user, $company)
-            && $user->checkPermissionTo(Permission::CompanyIntelligenceUpdate->value);
+        return $this->hasCompanyPermission($user, $company, Permission::CompanyIntelligenceUpdate);
     }
 
     public function manageBilling(User $user, Company $company): bool
     {
-        return $this->belongsToCompany($user, $company)
-            && $user->checkPermissionTo(Permission::CompanyBillingManage->value);
+        return $this->hasCompanyPermission($user, $company, Permission::CompanyBillingManage);
     }
 
     public function transferOwnership(User $user, Company $company): bool
     {
-        return $this->belongsToCompany($user, $company)
-            && $user->checkPermissionTo(Permission::CompanyOwnershipTransfer->value);
+        return $this->hasCompanyPermission($user, $company, Permission::CompanyOwnershipTransfer);
     }
 
-    private function belongsToCompany(User $user, Company $company): bool
+    private function hasCompanyPermission(User $user, Company $company, Permission $permission): bool
     {
-        return ! $user->isCandidate()
-            && $user->company_id !== null
-            && $user->company_id === $company->getKey();
+        $membership = $user->activeMembershipFor($company);
+
+        return $membership !== null && $membership->hasPermission($permission);
     }
 }

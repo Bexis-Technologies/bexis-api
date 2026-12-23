@@ -5,15 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Enums;
 
 /**
- * Company-scoped roles, plus the platform-level SuperAdmin. Roles are NOT
- * per-company: every company sees the same list, and a user's company scope
- * comes from `users.company_id`.
+ * Platform and company role catalogue. Roles are fixed platform-wide reference
+ * data seeded into Spatie's `roles` table by RoleSeeder:
  *
- * This enum is the single source of truth. We adopted spatie/laravel-permission
- * for storage and checking, but the *policy* — which role exists and which
- * capabilities it receives (permissions() below) — stays here in versioned,
- * reviewable code rather than being hand-typed into the database. RoleSeeder
- * reads this enum and pushes it into Spatie.
+ * - `SuperAdmin` is assigned on `User` via Spatie `model_has_roles`.
+ * - Company staff roles (`CompanyOwner`, `Administrator`, `HrManager`,
+ *   `Recruiter`) are attached per company via `company_memberships.role_id`.
+ * - `Candidate` represents the canonical candidate permission set used by
+ *   independent `candidate_profiles` records.
  */
 enum RoleName: string
 {
@@ -40,7 +39,7 @@ enum RoleName: string
     }
 
     /**
-     * Roles attached to a company tenant (`users.company_id !== null`).
+     * Roles attached to a company tenant via `company_memberships.role_id`.
      *
      * @return list<self>
      */
@@ -126,7 +125,6 @@ enum RoleName: string
                 Permission::TeamInvitationsRevoke,
                 Permission::TeamRolesAssign,
                 Permission::TeamMembersRemove,
-                Permission::AccountResetPassword,
                 Permission::JobsView,
                 Permission::JobsCreate,
                 Permission::JobsUpdateDraft,
@@ -160,7 +158,6 @@ enum RoleName: string
                 Permission::TeamInvitationsRevoke,
                 Permission::TeamRolesAssign,
                 Permission::TeamMembersRemove,
-                Permission::AccountResetPassword,
                 Permission::JobsView,
                 Permission::ApplicantsView,
             ],

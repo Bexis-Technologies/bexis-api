@@ -7,6 +7,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EmployerDashboardController;
 use App\Modules\Identity\Http\Controllers\AuthenticatedSessionController;
 use App\Modules\Identity\Http\Controllers\RegisteredUserController;
+use App\Modules\Identity\Http\Controllers\SwitchCompanyContextController;
 use App\Modules\Identity\Http\Controllers\VerifyEmailLinkController;
 use App\Modules\Identity\Http\Controllers\WebEmailVerificationNotificationController;
 use App\Modules\Identity\Http\Controllers\WebPasswordResetController;
@@ -91,6 +92,7 @@ Route::middleware([HandleInertiaRequests::class])->group(function (): void {
             ->middleware('portal:'.PortalRedirectResolver::PORTAL_EMPLOYER)
             ->group(function (): void {
                 Route::get('/dashboard', EmployerDashboardController::class)->name('employer.dashboard');
+                Route::post('/context', SwitchCompanyContextController::class)->name('employer.context.switch');
             });
     });
 });

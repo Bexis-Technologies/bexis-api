@@ -10,8 +10,8 @@ use Inertia\Response;
 /**
  * Candidate portal dashboard shell (`GET /candidate/dashboard`).
  *
- * Gated by `portal:candidate` middleware (Candidates with company_id = null,
- * plus SuperAdmin bypass).
+ * Gated by `portal:candidate` middleware (users with an active independent
+ * CandidateProfile, plus SuperAdmin bypass).
  */
 final class CandidateDashboardController extends Controller
 {

@@ -4,8 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Providers;
 
+use App\Modules\Identity\Models\CandidateProfile;
+use App\Modules\Identity\Models\CompanyMembership;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Policies\CandidateProfilePolicy;
+use App\Modules\Identity\Policies\CompanyMembershipPolicy;
 use App\Modules\Identity\Policies\UserPolicy;
+use App\Modules\Identity\Repositories\CandidateProfileRepositoryInterface;
+use App\Modules\Identity\Repositories\CompanyMembershipRepositoryInterface;
+use App\Modules\Identity\Repositories\EloquentCandidateProfileRepository;
+use App\Modules\Identity\Repositories\EloquentCompanyMembershipRepository;
 use App\Modules\Identity\Repositories\EloquentEmailVerificationTokenRepository;
 use App\Modules\Identity\Repositories\EloquentPasswordResetTokenRepository;
 use App\Modules\Identity\Repositories\EloquentUserRepository;
@@ -28,6 +36,8 @@ final class IdentityServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(UserRepositoryInterface::class, EloquentUserRepository::class);
+        $this->app->bind(CompanyMembershipRepositoryInterface::class, EloquentCompanyMembershipRepository::class);
+        $this->app->bind(CandidateProfileRepositoryInterface::class, EloquentCandidateProfileRepository::class);
         $this->app->bind(EmailVerificationTokenRepositoryInterface::class, EloquentEmailVerificationTokenRepository::class);
         $this->app->bind(PasswordResetTokenRepositoryInterface::class, EloquentPasswordResetTokenRepository::class);
     }
@@ -35,6 +45,8 @@ final class IdentityServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Gate::policy(User::class, UserPolicy::class);
+        Gate::policy(CompanyMembership::class, CompanyMembershipPolicy::class);
+        Gate::policy(CandidateProfile::class, CandidateProfilePolicy::class);
 
         Gate::define(
             'access-admin-panel',

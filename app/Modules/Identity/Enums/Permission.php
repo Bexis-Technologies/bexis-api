@@ -33,7 +33,6 @@ enum Permission: string
     case TeamInvitationsRevoke = 'team.invitations.revoke';
     case TeamRolesAssign = 'team.roles.assign';
     case TeamMembersRemove = 'team.members.remove';
-    case AccountResetPassword = 'account.reset_password';
 
     // Jobs
     case JobsView = 'jobs.view';
@@ -62,7 +61,7 @@ enum Permission: string
     case InterviewsUpdate = 'interviews.update';
     case InterviewsFeedbackSubmit = 'interviews.feedback.submit';
 
-    // Candidate self-service (strictly user_id-scoped; company_id = null)
+    // Candidate self-service (strictly user_id-scoped via CandidateProfile; independent of company memberships)
     case CandidateProfileView = 'candidate.profile.view';
     case CandidateProfileUpdate = 'candidate.profile.update';
     case CandidateApplicationsView = 'candidate.applications.view';

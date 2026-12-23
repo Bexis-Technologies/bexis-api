@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Database\Factories;
 
+use App\Modules\Company\Models\Company;
+use App\Modules\Identity\Enums\CandidateProfileStatus;
+use App\Modules\Identity\Enums\MembershipStatus;
 use App\Modules\Identity\Enums\RoleName;
+use App\Modules\Identity\Models\CandidateProfile;
+use App\Modules\Identity\Models\CompanyMembership;
 use App\Modules\Identity\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\Hash;
@@ -29,10 +34,9 @@ class UserFactory extends Factory
     /**
      * Define the model's default state.
      *
-     * `company_id` is deliberately not set here. Attach a company explicitly in
-     * tests — `User::factory()->for(Company::factory())->create()` — so that a
-     * test which forgets tenancy fails loudly instead of silently passing
-     * against a null company.
+     * Creates a pure identity User with no company membership or candidate
+     * profile. Attach relationships explicitly via `memberOf(...)`,
+     * `candidate()`, or `superAdmin()`.
      *
      * @return array<string, mixed>
      */
@@ -59,60 +63,54 @@ class UserFactory extends Factory
     }
 
     /**
-     * Attach a platform role after the user exists.
-     *
-     * assignRole() writes to Spatie's model_has_roles pivot, which needs the
-     * user's id to exist first — hence afterCreating rather than a state.
-     *
-     * Role::findOrCreate keeps the factory usable in tests that did not run
-     * RoleSeeder. The role is created without its permission set, which is fine
-     * for tests asserting on roles; tests that assert on permissions should
-     * seed(RoleSeeder::class) so the enum matrix is applied.
+     * Attach a company membership for this user with the given company role.
      */
-    public function withRole(RoleName $role): static
-    {
-        return $this->afterCreating(function (User $user) use ($role) {
-            $user->assignRole(Role::findOrCreate($role->value, 'web'));
+    public function memberOf(
+        Company $company,
+        RoleName $role = RoleName::Recruiter,
+        MembershipStatus $status = MembershipStatus::Active,
+        ?string $jobTitle = null,
+    ): static {
+        return $this->afterCreating(function (User $user) use ($company, $role, $status, $jobTitle): void {
+            $roleModel = Role::findOrCreate($role->value, 'web');
+
+            $membership = new CompanyMembership;
+            $membership->forceFill([
+                'user_id' => $user->getKey(),
+                'company_id' => $company->getKey(),
+                'role_id' => $roleModel->getKey(),
+                'status' => $status,
+                'job_title' => $jobTitle ?? $user->job_title,
+                'joined_at' => $status === MembershipStatus::Active ? now() : null,
+                'suspended_at' => $status === MembershipStatus::Suspended ? now() : null,
+                'removed_at' => $status === MembershipStatus::Removed ? now() : null,
+            ])->save();
         });
     }
 
-    public function owner(): static
-    {
-        return $this->withRole(RoleName::CompanyOwner);
-    }
-
-    public function hrManager(): static
-    {
-        return $this->withRole(RoleName::HrManager);
-    }
-
-    public function recruiter(): static
-    {
-        return $this->withRole(RoleName::Recruiter);
-    }
-
-    public function administrator(): static
-    {
-        return $this->withRole(RoleName::Administrator);
-    }
-
     /**
-     * Self-registered candidate account: always has company_id = null.
+     * Attach an independent CandidateProfile to this user.
+     * Can be chained freely with `memberOf(...)`.
      */
-    public function candidate(): static
+    public function candidate(CandidateProfileStatus $status = CandidateProfileStatus::Active): static
     {
-        return $this->withRole(RoleName::Candidate)
-            ->state(fn () => ['company_id' => null]);
+        return $this->afterCreating(function (User $user) use ($status): void {
+            $profile = new CandidateProfile;
+            $profile->forceFill([
+                'user_id' => $user->getKey(),
+                'status' => $status,
+            ])->save();
+        });
     }
 
     /**
-     * Bexis staff. Note super admins have no company_id — they sit above
-     * tenancy rather than inside a tenant.
+     * Bexis platform staff: SuperAdmin remains a platform-level Spatie role.
      */
     public function superAdmin(): static
     {
-        return $this->withRole(RoleName::SuperAdmin)
-            ->state(fn () => ['company_id' => null]);
+        return $this->afterCreating(function (User $user): void {
+            $user->assignRole(Role::findOrCreate(RoleName::SuperAdmin->value, 'web'));
+        });
     }
 
     /**

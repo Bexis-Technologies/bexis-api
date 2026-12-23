@@ -10,6 +10,7 @@ use App\Modules\Company\Enums\CompanySize;
 use App\Modules\Company\Http\Requests\RegisterCompanyRequest;
 use App\Modules\Identity\Actions\RegisterCandidateAction;
 use App\Modules\Identity\Http\Requests\RegisterCandidateRequest;
+use App\Modules\Identity\Support\ActiveCompanyContext;
 use App\Modules\Identity\Support\PortalRedirectResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,6 +31,7 @@ final class RegisteredUserController extends Controller
         private readonly RegisterCandidateAction $registerCandidate,
         private readonly RegisterCompanyAction $registerCompany,
         private readonly PortalRedirectResolver $redirects,
+        private readonly ActiveCompanyContext $companyContext,
     ) {}
 
     public function create(Request $request): Response
@@ -70,6 +72,7 @@ final class RegisteredUserController extends Controller
 
         Auth::guard('web')->login($registered->owner);
         $request->session()->regenerate();
+        $this->companyContext->setInSession($request, $registered->company);
 
         return redirect()
             ->to($this->redirects->homeUrl($registered->owner) ?? route('employer.dashboard'))

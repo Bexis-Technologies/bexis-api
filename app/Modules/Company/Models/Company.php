@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace App\Modules\Company\Models;
 
 use App\Modules\Company\Enums\CompanyStatus;
+use App\Modules\Identity\Enums\MembershipStatus;
 use App\Modules\Identity\Enums\RoleName;
+use App\Modules\Identity\Models\CompanyMembership;
 use App\Modules\Identity\Models\TeamInvitation;
 use App\Modules\Identity\Models\User;
 use Database\Factories\CompanyFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
@@ -56,21 +59,48 @@ class Company extends Model
         ];
     }
 
-    public function users(): HasMany
+    public function memberships(): HasMany
     {
-        return $this->hasMany(User::class);
+        return $this->hasMany(CompanyMembership::class);
+    }
+
+    public function activeMemberships(): HasMany
+    {
+        return $this->memberships()->active();
     }
 
     /**
-     * Plural because a company can promote more than one Owner. Still a HasMany,
-     * so it stays eager-loadable via ->with('owners').
+     * All users linked to this company via `company_memberships`.
      */
-    public function owners(): HasMany
+    public function users(): BelongsToMany
     {
-        return $this->users()->whereHas(
-            'roles',
-            fn ($query) => $query->where('name', RoleName::CompanyOwner->value)
-        );
+        return $this->belongsToMany(User::class, 'company_memberships')
+            ->withPivot([
+                'id',
+                'role_id',
+                'status',
+                'job_title',
+                'invited_by',
+                'joined_at',
+                'suspended_at',
+                'removed_at',
+            ])
+            ->withTimestamps();
+    }
+
+    /**
+     * Active CompanyOwner members of this specific company.
+     */
+    public function owners(): BelongsToMany
+    {
+        return $this->users()
+            ->wherePivot('status', MembershipStatus::Active->value)
+            ->whereExists(static function ($query): void {
+                $query->selectRaw('1')
+                    ->from('roles')
+                    ->whereColumn('roles.id', 'company_memberships.role_id')
+                    ->where('roles.name', RoleName::CompanyOwner->value);
+            });
     }
 
     public function teamInvitations(): HasMany

@@ -86,8 +86,8 @@ final class RegisterCompanyTest extends TestCase
         // The resource is an allow-list: the password never leaks.
         $this->assertArrayNotHasKey('password', $response->json('data.user'));
 
-        // Persistence: company is pending, owner is linked by company_id, and
-        // exactly one access token was issued.
+        // Persistence: company is pending, owner has an active CompanyOwner
+        // membership (no CandidateProfile auto-created), and exactly one API token.
         $companyId = $response->json('data.company.id');
 
         $this->assertDatabaseHas('companies', [
@@ -98,8 +98,13 @@ final class RegisterCompanyTest extends TestCase
 
         $owner = User::where('email', 'ada@technova.test')->first();
         $this->assertNotNull($owner);
-        $this->assertEquals($companyId, $owner->company_id);
-        $this->assertTrue($owner->hasRole(RoleName::CompanyOwner->value));
+        $this->assertTrue($owner->isCompanyOwnerFor($companyId));
+        $this->assertFalse($owner->hasActiveCandidateProfile());
+        $this->assertDatabaseHas('company_memberships', [
+            'user_id' => $owner->id,
+            'company_id' => $companyId,
+            'status' => 'active',
+        ]);
 
         $this->assertDatabaseCount('personal_access_tokens', 1);
     }
@@ -139,8 +144,9 @@ final class RegisterCompanyTest extends TestCase
 
         $owner = User::where('email', 'ada@technova.test')->first();
         $this->assertNotNull($owner);
-        $this->assertFalse($owner->hasRole(RoleName::SuperAdmin->value));
-        $this->assertNotEquals(999, $owner->company_id);
+        $this->assertFalse($owner->isSuperAdmin());
+        $this->assertFalse($owner->hasActiveMembershipFor(999));
+        $this->assertTrue($owner->isCompanyOwnerFor($response->json('data.company.id')));
     }
 
     public function test_it_requires_the_core_fields(): void

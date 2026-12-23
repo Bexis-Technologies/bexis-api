@@ -4,41 +4,25 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Repositories;
 
-use App\Modules\Company\Models\Company;
 use App\Modules\Identity\Models\User;
 
 /**
- * Persistence contract for users.
+ * Persistence contract for user identity records.
  *
- * Users are always created inside a tenant, so the parent company is an
- * explicit argument rather than an attribute — see createForCompany().
+ * Users are independent identities; company memberships and candidate profiles
+ * are persisted through their dedicated repositories.
  */
 interface UserRepositoryInterface
 {
     /**
-     * Create a user belonging to the given company.
-     *
-     * The company is passed as a model (not a company_id attribute) so the row
-     * is created through the relationship: `company_id` is not fillable, and
-     * mass-assigning it would be silently dropped, orphaning the user.
+     * Create a new user identity record.
      *
      * @param  array<string, mixed>  $attributes
      */
-    public function createForCompany(Company $company, array $attributes): User;
+    public function create(array $attributes): User;
 
     /**
-     * Create a company-less Candidate user (`company_id = null`).
-     *
-     * @param  array<string, mixed>  $attributes
-     */
-    public function createCandidate(array $attributes): User;
-
-    /**
-     * Find a user by email address, or null if none exists.
-     *
-     * Used by the password-reset flow, which starts from an email address and
-     * must treat "no such user" as an ordinary, silent outcome — never an error
-     * that would reveal whether the address is registered.
+     * Find a user by email address (case-insensitive), or null if none exists.
      */
     public function findByEmail(string $email): ?User;
 }

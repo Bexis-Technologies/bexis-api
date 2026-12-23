@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Company\Http\Middleware\EnsureCompanyCanOperate;
+use App\Modules\Company\Http\Middleware\EnsureCompanyPermission;
+use App\Modules\Company\Http\Middleware\EnsureCompanyRole;
 use App\Modules\Identity\Http\Middleware\EnsureEmailIsVerified;
 use App\Modules\Identity\Http\Middleware\EnsurePortalAccess;
 use App\Modules\Identity\Http\Middleware\EnsureUserHasRole;
@@ -49,6 +51,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => PermissionMiddleware::class,
             'role_or_permission' => RoleOrPermissionMiddleware::class,
             'company.active' => EnsureCompanyCanOperate::class,
+            'company.permission' => EnsureCompanyPermission::class,
+            'company.role' => EnsureCompanyRole::class,
             'portal' => EnsurePortalAccess::class,
             'verified' => EnsureEmailIsVerified::class,
         ]);

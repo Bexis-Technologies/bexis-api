@@ -62,24 +62,19 @@ final class PasswordResetAndVerificationTest extends TestCase
             ->get('/_test/core03/api-protected', static fn () => response()->json(['success' => true]));
 
         Route::middleware(['api', 'auth:sanctum', 'verified', 'company.active'])
-            ->get('/_test/core03/api-operational', static fn () => response()->json(['success' => true]));
+            ->get('/api/_test/core03/companies/{company}/operational', static fn (Company $company) => response()->json(['success' => true]));
     }
 
     private function createCandidate(array $attributes = [], bool $verified = false): User
     {
-        $factory = User::factory();
+        $factory = User::factory()->candidate();
         if (! $verified) {
             $factory = $factory->unverified();
         }
 
-        $user = $factory->create(array_merge([
-            'company_id' => null,
+        return $factory->create(array_merge([
             'password' => 'OriginalPass123!',
         ], $attributes));
-
-        $user->assignRole(RoleName::Candidate->value);
-
-        return $user;
     }
 
     private function createEmployer(
@@ -89,19 +84,14 @@ final class PasswordResetAndVerificationTest extends TestCase
     ): User {
         $company = Company::factory()->create(['status' => $status]);
 
-        $factory = User::factory();
+        $factory = User::factory()->memberOf($company, RoleName::CompanyOwner);
         if (! $verified) {
             $factory = $factory->unverified();
         }
 
-        $user = $factory->create(array_merge([
-            'company_id' => $company->id,
+        return $factory->create(array_merge([
             'password' => 'OriginalPass123!',
         ], $attributes));
-
-        $user->assignRole(RoleName::CompanyOwner->value);
-
-        return $user;
     }
 
     // -------------------------------------------------------------------------
@@ -654,7 +644,7 @@ final class PasswordResetAndVerificationTest extends TestCase
         ])->assertRedirect(route('candidate.dashboard'));
 
         $candidate = User::query()->where('email', 'ada.candidate@example.test')->firstOrFail();
-        $this->assertNull($candidate->company_id);
+        $this->assertFalse($candidate->hasAnyActiveCompanyMembership());
         $this->assertTrue($candidate->isCandidate());
         $this->assertFalse($candidate->hasVerifiedEmail());
 
@@ -699,8 +689,9 @@ final class PasswordResetAndVerificationTest extends TestCase
         ])->assertRedirect(route('employer.dashboard'));
 
         $webFounder = User::query()->where('email', 'lina@northstar.test')->firstOrFail();
-        $this->assertNotNull($webFounder->company_id);
-        $this->assertTrue($webFounder->isCompanyOwner());
+        $webMembership = $webFounder->activeMemberships()->first();
+        $this->assertNotNull($webMembership);
+        $this->assertTrue($webFounder->isCompanyOwnerFor($webMembership->company_id));
 
         // API v1 Employer registration preserves exact envelope + Sanctum token contract
         $this->postJson('/api/v1/register', [
@@ -735,8 +726,11 @@ final class PasswordResetAndVerificationTest extends TestCase
         $verifiedActiveEmployer = $this->createEmployer(CompanyStatus::Active, verified: true);
         $verifiedPendingEmployer = $this->createEmployer(CompanyStatus::Pending, verified: true);
 
-        $superAdmin = User::factory()->unverified()->create(['company_id' => null]);
-        $superAdmin->assignRole(RoleName::SuperAdmin->value);
+        $unverifiedCompanyId = $unverifiedEmployer->activeMemberships()->firstOrFail()->company_id;
+        $activeCompanyId = $verifiedActiveEmployer->activeMemberships()->firstOrFail()->company_id;
+        $pendingCompanyId = $verifiedPendingEmployer->activeMemberships()->firstOrFail()->company_id;
+
+        $superAdmin = User::factory()->superAdmin()->unverified()->create();
 
         // Unauthenticated requests are rejected with 401/redirect.
         $this->get('/_test/core03/web-protected')->assertRedirect(route('login'));
@@ -753,7 +747,7 @@ final class PasswordResetAndVerificationTest extends TestCase
             ->assertJsonPath('success', false);
 
         Sanctum::actingAs($unverifiedEmployer);
-        $this->getJson('/_test/core03/api-operational')
+        $this->getJson("/api/_test/core03/companies/{$unverifiedCompanyId}/operational")
             ->assertForbidden()
             ->assertJsonPath('success', false);
 
@@ -769,17 +763,17 @@ final class PasswordResetAndVerificationTest extends TestCase
 
         // Composed `verified` + `company.active`: Pending company fails company.active; Active passes both.
         Sanctum::actingAs($verifiedPendingEmployer);
-        $this->getJson('/_test/core03/api-operational')->assertForbidden();
+        $this->getJson("/api/_test/core03/companies/{$pendingCompanyId}/operational")->assertForbidden();
 
         Sanctum::actingAs($verifiedActiveEmployer);
-        $this->getJson('/_test/core03/api-operational')->assertOk();
+        $this->getJson("/api/_test/core03/companies/{$activeCompanyId}/operational")->assertOk();
 
         // SuperAdmin bypasses verification gate.
         $this->app->make('auth')->shouldUse('web');
         $this->flushSession();
         $this->actingAs($superAdmin, 'web')->get('/_test/core03/web-protected')->assertOk();
         Sanctum::actingAs($superAdmin);
-        $this->getJson('/_test/core03/api-operational')->assertOk();
+        $this->getJson("/api/_test/core03/companies/{$pendingCompanyId}/operational")->assertOk();
     }
 
     public function test_unverified_accounts_can_still_login_access_dashboards_and_logout_while_portal_isolation_holds(): void
