@@ -42,4 +42,24 @@ final class EloquentPasswordResetTokenRepository implements PasswordResetTokenRe
             ->where('token_hash', $tokenHash)
             ->first();
     }
+
+    public function consumeUsableByHashForUser(User $user, string $tokenHash): bool
+    {
+        $token = $user->passwordResetTokens()
+            ->usable()
+            ->where('token_hash', $tokenHash)
+            ->lockForUpdate()
+            ->first();
+
+        if ($token === null) {
+            return false;
+        }
+
+        $updated = $user->passwordResetTokens()
+            ->whereKey($token->getKey())
+            ->usable()
+            ->update(['consumed_at' => now()]);
+
+        return $updated === 1;
+    }
 }

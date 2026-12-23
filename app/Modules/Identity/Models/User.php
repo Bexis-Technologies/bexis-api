@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Models;
 
 use App\Modules\Company\Concerns\BelongsToCompany;
+use App\Modules\Identity\Actions\IssueEmailVerificationCode;
 use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Notifications\Contracts\Recipient;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -40,7 +42,7 @@ use Spatie\Permission\Traits\HasRoles;
     'two_factor_secret',
     'two_factor_recovery_codes',
 ])]
-class User extends Authenticatable implements FilamentUser, Recipient
+class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Recipient
 {
     /** @use HasFactory<UserFactory> */
     use BelongsToCompany, HasApiTokens, HasFactory, HasRoles, Notifiable;
@@ -127,6 +129,16 @@ class User extends Authenticatable implements FilamentUser, Recipient
     public function markEmailAsVerified(): bool
     {
         return $this->forceFill(['email_verified_at' => now()])->save();
+    }
+
+    public function sendEmailVerificationNotification(): void
+    {
+        app(IssueEmailVerificationCode::class)->execute($this);
+    }
+
+    public function getEmailForVerification(): string
+    {
+        return $this->email;
     }
 
     /**

@@ -53,15 +53,18 @@ final class SendPasswordResetLink
         // Only the hash is persisted; the raw token lives solely in the email link.
         $hash = hash('sha256', $token);
 
+        $broker = (string) config('auth.defaults.passwords', 'users');
+        $expiresInMinutes = max(1, (int) config("auth.passwords.{$broker}.expire", self::EXPIRY_MINUTES));
+
         // Invalidate any earlier usable link, then store the new one, as one
         // unit — so only the newest link works. Mail is sent AFTER the commit:
         // never hold a DB transaction open across a network call, and never
         // email for a write that rolled back.
-        DB::transaction(function () use ($user, $hash): void {
+        DB::transaction(function () use ($user, $hash, $expiresInMinutes): void {
             $this->tokens->invalidateUsableForUser($user);
-            $this->tokens->create($user, $hash, now()->addMinutes(self::EXPIRY_MINUTES));
+            $this->tokens->create($user, $hash, now()->addMinutes($expiresInMinutes));
         });
 
-        $this->sender->send($user, new PasswordResetLinkMail($token, $user->email, self::EXPIRY_MINUTES));
+        $this->sender->send($user, new PasswordResetLinkMail($token, $user->email, $expiresInMinutes));
     }
 }

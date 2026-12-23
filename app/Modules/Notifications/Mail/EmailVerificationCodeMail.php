@@ -11,11 +11,13 @@ use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * The email carrying a 6-digit verification code.
+ * The email carrying a 6-digit verification code and an optional signed
+ * verification link pointing to the Laravel application.
  *
- * The raw code and its lifetime are passed in and exposed as public properties,
- * which Laravel automatically makes available to the Blade view. Nothing here
- * touches the database — IssueEmailVerificationCode already stored the hash.
+ * The raw code, its lifetime, and the signed URL are exposed as public
+ * properties, which Laravel automatically makes available to the Blade view.
+ * Nothing here touches the database — IssueEmailVerificationCode already
+ * stored the hash.
  */
 final class EmailVerificationCodeMail extends Mailable
 {
@@ -24,6 +26,7 @@ final class EmailVerificationCodeMail extends Mailable
     public function __construct(
         public readonly string $code,
         public readonly int $expiresInMinutes,
+        public readonly ?string $verificationUrl = null,
     ) {}
 
     public function envelope(): Envelope

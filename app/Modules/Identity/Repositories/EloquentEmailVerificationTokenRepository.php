@@ -45,12 +45,55 @@ final class EloquentEmailVerificationTokenRepository implements EmailVerificatio
             ->first();
     }
 
-    public function findCurrentUsableForUser(User $user): ?EmailVerificationToken
+    public function findCurrentUsableForUser(User $user, bool $lockForUpdate = false): ?EmailVerificationToken
+    {
+        $query = $user->emailVerificationTokens()
+            ->usable()
+            ->latest('id');
+
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    public function findUsableByIdForUser(User $user, int $tokenId): ?EmailVerificationToken
     {
         return $user->emailVerificationTokens()
             ->usable()
-            ->latest('id')
+            ->whereKey($tokenId)
             ->first();
+    }
+
+    public function consumeUsable(User $user, EmailVerificationToken $token): bool
+    {
+        $updated = $user->emailVerificationTokens()
+            ->whereKey($token->getKey())
+            ->usable()
+            ->update(['consumed_at' => now()]);
+
+        return $updated === 1;
+    }
+
+    public function consumeUsableByIdForUser(User $user, int $tokenId): bool
+    {
+        $token = $user->emailVerificationTokens()
+            ->usable()
+            ->whereKey($tokenId)
+            ->lockForUpdate()
+            ->first();
+
+        if ($token === null) {
+            return false;
+        }
+
+        $updated = $user->emailVerificationTokens()
+            ->whereKey($token->getKey())
+            ->usable()
+            ->update(['consumed_at' => now()]);
+
+        return $updated === 1;
     }
 
     public function incrementAttempts(EmailVerificationToken $token): void

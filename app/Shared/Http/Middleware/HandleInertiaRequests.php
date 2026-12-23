@@ -29,6 +29,7 @@ final class HandleInertiaRequests extends Middleware
                 'user' => fn (): ?array => $this->userPayload($request),
             ],
             'flash' => [
+                'status' => fn (): ?string => $request->session()->get('status'),
                 'success' => fn (): ?string => $request->session()->get('success'),
                 'error' => fn (): ?string => $request->session()->get('error'),
             ],
