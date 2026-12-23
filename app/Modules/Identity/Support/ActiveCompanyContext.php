@@ -73,9 +73,14 @@ final class ActiveCompanyContext
         }
 
         // 2) Explicit `X-Company-Id` header (authoritative when present;
-        //    invalid values fail closed without falling back to session).
+        //    duplicate or invalid values fail closed without falling back to session).
         if ($request->headers->has(self::HEADER_NAME)) {
-            $headerCompanyId = $this->parseStrictPositiveInt($request->header(self::HEADER_NAME));
+            $headerValues = $request->headers->all(self::HEADER_NAME);
+            if (count($headerValues) !== 1) {
+                return null;
+            }
+
+            $headerCompanyId = $this->parseStrictPositiveInt($headerValues[0]);
             if ($headerCompanyId === null) {
                 return null;
             }

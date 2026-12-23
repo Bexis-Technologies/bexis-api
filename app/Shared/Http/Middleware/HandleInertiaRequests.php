@@ -91,6 +91,7 @@ final class HandleInertiaRequests extends Middleware
 
         $eligibleMemberships = $user->eligibleCompanyMemberships();
         $isCandidatePath = $request->is('candidate') || $request->is('candidate/*');
+        $isEmployerPath = $request->is('employer') || $request->is('employer/*');
 
         $portal = null;
         $contextCompanyId = null;
@@ -120,13 +121,17 @@ final class HandleInertiaRequests extends Middleware
                 $contextRole = $activeMembership->role?->name;
                 $roles = $contextRole !== null ? [$contextRole] : [];
                 $permissions = $activeMembership->permissionNames();
+            } elseif ($isEmployerPath) {
+                // Invalid explicit company context on an Employer route must NEVER
+                // switch an Employer page into Candidate portal context.
+                $portal = PortalRedirectResolver::PORTAL_EMPLOYER;
             } elseif ($hasCandidateProfile) {
                 $portal = PortalRedirectResolver::PORTAL_CANDIDATE;
                 $contextRole = RoleName::Candidate->value;
                 $roles = [RoleName::Candidate->value];
                 $permissions = $user->candidateProfile?->permissionNames() ?? [];
             }
-        } elseif ($hasCandidateProfile) {
+        } elseif ($hasCandidateProfile && ! $isEmployerPath) {
             $portal = PortalRedirectResolver::PORTAL_CANDIDATE;
             $contextRole = RoleName::Candidate->value;
             $roles = [RoleName::Candidate->value];

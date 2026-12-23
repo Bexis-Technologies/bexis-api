@@ -16,6 +16,8 @@ use App\Modules\Identity\Repositories\CompanyMembershipRepositoryInterface;
 use App\Modules\Identity\Support\ActiveCompanyContext;
 use Database\Seeders\RoleSeeder;
 use DomainException;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -553,11 +555,212 @@ final class MultiCompanyMembershipTest extends TestCase
         $superAdmin = User::factory()->superAdmin()->create();
         $superPayload = (new UserResource($superAdmin))->toArray(Request::create('/api/v1/email/verify', 'POST'));
         $this->assertSame([RoleName::SuperAdmin->value], $superPayload['roles']);
+
+        // 6) NEW-L1: Serializing ANOTHER user must NEVER disclose their private Candidate role
+        //    to an employer, peer candidate, or SuperAdmin.
+        $founderA = User::factory()->memberOf($companyA, RoleName::CompanyOwner)->create();
+        $otherCandidate = User::factory()->candidate()->create();
+
+        foreach ([$founderA, $otherCandidate, $superAdmin] as $viewer) {
+            $viewerRequest = Request::create('/api/v1/email/verify', 'POST');
+            $viewerRequest->headers->set(ActiveCompanyContext::HEADER_NAME, (string) $companyA->id);
+            $viewerRequest->setUserResolver(static fn (): User => $viewer);
+
+            $otherPayload = (new UserResource($multiUser))->toArray($viewerRequest);
+            $this->assertNotContains(RoleName::Candidate->value, $otherPayload['roles']);
+            $this->assertSame([RoleName::Administrator->value], $otherPayload['roles']);
+        }
+
+        // Self-view STILL includes Candidate role alongside the contextual company role.
+        $selfRequest = Request::create('/api/v1/email/verify', 'POST');
+        $selfRequest->headers->set(ActiveCompanyContext::HEADER_NAME, (string) $companyA->id);
+        $selfRequest->setUserResolver(static fn (): User => $multiUser);
+
+        $selfPayload = (new UserResource($multiUser))->toArray($selfRequest);
+        $this->assertEqualsCanonicalizing(
+            [RoleName::Administrator->value, RoleName::Candidate->value],
+            $selfPayload['roles'],
+        );
+    }
+
+    public function test_postgresql_owner_locking_query_avoids_aggregate_for_update_and_locks_parent_company_first(): void
+    {
+        $company = Company::factory()->active()->create();
+        $owner1 = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
+        $owner2 = User::factory()->memberOf($company, RoleName::CompanyOwner)->create();
+
+        /** @var CompanyMembership $owner1Membership */
+        $owner1Membership = $owner1->activeMembershipFor($company);
+        $ownerRoleId = Role::findByName(RoleName::CompanyOwner->value, 'web')->id;
+
+        // Compile the exact owner-locking query against Laravel's real PostgresGrammar
+        // to prove it emits valid non-aggregate `SELECT "id" ... FOR UPDATE` SQL.
+        /** @var Connection $connection */
+        $connection = DB::connection();
+        $pgGrammar = new PostgresGrammar($connection);
+
+        $ownerQuery = CompanyMembership::query()
+            ->select('id')
+            ->forCompany($company->id)
+            ->active()
+            ->where('role_id', $ownerRoleId)
+            ->where('id', '!=', $owner1Membership->id)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->toBase();
+
+        $compiledPgSql = strtolower($pgGrammar->compileSelect($ownerQuery));
+        $this->assertStringContainsString('for update', $compiledPgSql);
+        $this->assertStringNotContainsString('count(', $compiledPgSql);
+        $this->assertStringNotContainsString('aggregate', $compiledPgSql);
+
+        // Execute the real repository mutation and inspect the executed SQL order:
+        // parent `companies` row is selected before `company_memberships` owner IDs,
+        // and no aggregate `count(*)` is used for owner checking.
+        /** @var CompanyMembershipRepositoryInterface $repository */
+        $repository = app(CompanyMembershipRepositoryInterface::class);
+
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $repository->remove($owner1Membership);
+        $executedSql = array_map(
+            static fn (array $entry): string => strtolower((string) $entry['query']),
+            DB::getQueryLog(),
+        );
+        DB::disableQueryLog();
+
+        $companyLockIndex = null;
+        $ownerIdsSelectIndex = null;
+        foreach ($executedSql as $index => $sql) {
+            if ($companyLockIndex === null && str_contains($sql, 'from "companies"') && str_contains($sql, 'where "companies"."id" = ?')) {
+                $companyLockIndex = $index;
+            }
+            if (str_contains($sql, 'select "id" from "company_memberships"') && str_contains($sql, '"id" != ?')) {
+                $ownerIdsSelectIndex = $index;
+                $this->assertStringNotContainsString('count(', $sql);
+            }
+        }
+
+        $this->assertNotNull($companyLockIndex, 'Expected parent companies row lock query.');
+        $this->assertNotNull($ownerIdsSelectIndex, 'Expected non-aggregate owner IDs lock query.');
+        $this->assertLessThan($ownerIdsSelectIndex, $companyLockIndex);
+        $this->assertTrue($owner2->activeMembershipFor($company)?->isCompanyOwner() ?? false);
+    }
+
+    public function test_direct_model_owner_mutations_dirty_in_memory_deletes_and_non_web_guard_roles_are_rejected(): void
+    {
+        $companyA = Company::factory()->active()->create();
+        $companyB = Company::factory()->active()->create();
+
+        $superAdmin = User::factory()->superAdmin()->create();
+        $owner1 = User::factory()->memberOf($companyA, RoleName::CompanyOwner)->create();
+        // Add a second active owner so we prove direct unlocked model mutations are blocked
+        // EVEN WHEN two owners exist (preventing concurrent bypass of repository locking).
+        User::factory()->memberOf($companyA, RoleName::CompanyOwner)->create();
+        $recruiter = User::factory()->memberOf($companyA, RoleName::Recruiter)->create();
+
+        /** @var CompanyMembership $owner1Membership */
+        $owner1Membership = $owner1->activeMembershipFor($companyA);
+        /** @var CompanyMembership $recruiterMembership */
+        $recruiterMembership = $recruiter->activeMembershipFor($companyA);
+        $recruiterRole = Role::findByName(RoleName::Recruiter->value, 'web');
+
+        $this->actingAs($superAdmin);
+
+        // 1) Updating non-sensitive job_title on an owner membership still works cleanly.
+        $owner1Membership->update(['job_title' => 'Co-Founder & CEO']);
+        $this->assertSame('Co-Founder & CEO', $owner1Membership->fresh()->job_title);
+
+        // 2) Direct unlocked Eloquent save/delete on an active owner MUST fail (even with 2 owners).
+        $directMutations = [
+            'demote_role' => static function () use ($owner1Membership, $recruiterRole): void {
+                $owner1Membership->fresh()->forceFill(['role_id' => $recruiterRole->id])->save();
+            },
+            'suspend_status' => static function () use ($owner1Membership): void {
+                $owner1Membership->fresh()->forceFill(['status' => MembershipStatus::Suspended])->save();
+            },
+            'move_company' => static function () use ($owner1Membership, $companyB): void {
+                $owner1Membership->fresh()->forceFill(['company_id' => $companyB->id])->save();
+            },
+            'direct_delete' => static function () use ($owner1Membership): void {
+                $owner1Membership->fresh()->delete();
+            },
+            'dirty_in_memory_delete_bypass_attempt' => static function () use ($owner1Membership, $recruiterRole): void {
+                $dirty = $owner1Membership->fresh();
+                $dirty->status = MembershipStatus::Removed;
+                $dirty->role_id = $recruiterRole->id;
+                $dirty->delete();
+            },
+        ];
+
+        foreach ($directMutations as $label => $mutation) {
+            try {
+                $mutation();
+                $this->fail("Expected DomainException blocking direct owner mutation [{$label}].");
+            } catch (DomainException) {
+                // Expected.
+            }
+        }
+
+        $this->assertTrue($owner1Membership->fresh()->isActive());
+        $this->assertTrue($owner1Membership->fresh()->isCompanyOwner());
+
+        // 3) Role lookup enforces guard_name = 'web' (non-web guard role with matching name is rejected).
+        $sanctumRole = Role::query()->create([
+            'name' => RoleName::Recruiter->value,
+            'guard_name' => 'sanctum',
+        ]);
+
+        try {
+            $recruiterMembership->forceFill(['role_id' => $sanctumRole->id])->save();
+            $this->fail('Expected InvalidArgumentException rejecting non-web guard role.');
+        } catch (InvalidArgumentException) {
+            // Expected.
+        }
+    }
+
+    public function test_duplicate_x_company_id_headers_fail_closed_without_mutating_session(): void
+    {
+        $companyA = Company::factory()->active()->create();
+        $companyB = Company::factory()->active()->create();
+
+        $user = User::factory()
+            ->memberOf($companyA, RoleName::CompanyOwner)
+            ->memberOf($companyB, RoleName::CompanyOwner)
+            ->create();
+
+        /** @var ActiveCompanyContext $context */
+        $context = app(ActiveCompanyContext::class);
+
+        // Two separate X-Company-Id header values on the same request must fail closed.
+        $duplicateHeaderRequest = Request::create('/api/_test/no-explicit-company', 'GET');
+        $duplicateHeaderRequest->headers->set(
+            ActiveCompanyContext::HEADER_NAME,
+            [(string) $companyA->id, (string) $companyB->id],
+        );
+        $this->assertNull($context->resolveForRequest($duplicateHeaderRequest, $user));
+
+        // Comma-separated duplicate header value over real HTTP must fail closed on both web and API
+        // without mutating existing session active_company_id.
+        $commaHeader = "{$companyA->id}, {$companyB->id}";
+
+        $this->actingAs($user)
+            ->withSession([ActiveCompanyContext::SESSION_KEY => $companyA->id])
+            ->withHeader(ActiveCompanyContext::HEADER_NAME, $commaHeader)
+            ->post('/_test/session-operational')
+            ->assertForbidden()
+            ->assertSessionHas(ActiveCompanyContext::SESSION_KEY, $companyA->id);
+
+        Sanctum::actingAs($user);
+        $this->withHeader(ActiveCompanyContext::HEADER_NAME, $commaHeader)
+            ->getJson('/api/_test/no-explicit-company')
+            ->assertForbidden();
     }
 
     public function test_candidate_routes_and_super_admin_do_not_mutate_active_company_session_in_inertia(): void
     {
         $companyA = Company::factory()->active()->create();
+        $companyB = Company::factory()->active()->create();
         $dualUser = User::factory()
             ->candidate()
             ->memberOf($companyA, RoleName::HrManager)
@@ -571,6 +774,23 @@ final class MultiCompanyMembershipTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('auth.active_context.portal', 'candidate')
                 ->where('auth.user.company_id', null)
+            );
+
+        // NEW-L3: Dual-identity user visiting Employer dashboard with an invalid/unauthorized
+        // X-Company-Id header must NEVER receive Candidate portal context or candidate permissions.
+        $this->actingAs($dualUser)
+            ->withSession([ActiveCompanyContext::SESSION_KEY => $companyA->id])
+            ->withHeader(ActiveCompanyContext::HEADER_NAME, (string) $companyB->id)
+            ->get('/employer/dashboard')
+            ->assertOk()
+            ->assertSessionHas(ActiveCompanyContext::SESSION_KEY, $companyA->id)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Employer/Dashboard')
+                ->where('company', null)
+                ->where('auth.active_context.portal', 'employer')
+                ->where('auth.active_context.company_id', null)
+                ->where('auth.user.roles', [])
+                ->where('auth.user.permissions', [])
             );
 
         // SuperAdmin receives clean platform admin context with no tenant memberships resolved.

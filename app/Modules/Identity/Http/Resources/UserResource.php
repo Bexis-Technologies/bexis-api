@@ -12,9 +12,17 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * Public JSON shape for a user. An explicit allow-list: sensitive columns
- * (password, oauth_provider_id, remember_token) can never appear here because
- * they are simply not named.
+ * Public JSON shape for a user's OWN identity response (registration, email
+ * verification, verification resend). An explicit allow-list: sensitive
+ * columns (password, oauth_provider_id, remember_token) can never appear here
+ * because they are simply not named.
+ *
+ * Self-identity boundary:
+ * - This resource is for self-identity responses ONLY. Future employer-facing
+ *   company-member listings MUST use a separate company-scoped resource (e.g.
+ *   `CompanyMemberResource`) that never exposes private candidate identity.
+ * - `candidate` is only included in `roles` when serializing the authenticated
+ *   user's own record (or during unauthenticated self-registration).
  *
  * Legacy `/api/v1` compatibility note:
  * - The `roles` field is a compatibility summary only — NEVER an authorization
@@ -67,7 +75,12 @@ final class UserResource extends JsonResource
             $roles[] = $companyRole;
         }
 
-        if ($this->hasActiveCandidateProfile()) {
+        // Only disclose candidate identity when serializing the user's own
+        // account (never when an employer or another user views this record).
+        $authenticatedUser = $request->user();
+        $isSelf = $authenticatedUser === null || $authenticatedUser->is($this->resource);
+
+        if ($isSelf && $this->hasActiveCandidateProfile()) {
             $roles[] = RoleName::Candidate->value;
         }
 

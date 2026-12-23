@@ -10,7 +10,6 @@ use App\Modules\Identity\Enums\RoleName;
 use App\Modules\Identity\Models\CompanyMembership;
 use App\Modules\Identity\Models\User;
 use DomainException;
-use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use Spatie\Permission\Models\Role;
 
@@ -85,67 +84,76 @@ final class EloquentCompanyMembershipRepository implements CompanyMembershipRepo
 
         $newRoleModel = Role::findOrCreate($newRole->value, 'web');
 
-        return DB::transaction(function () use ($membership, $newRole, $newRoleModel): CompanyMembership {
-            $locked = $this->lockCompanyAndMembership($membership);
+        return CompanyMembership::runLockedOwnerMutation(
+            (int) $membership->company_id,
+            function () use ($membership, $newRole, $newRoleModel): CompanyMembership {
+                $locked = $this->lockMembership($membership);
 
-            if (! $locked->isActive()) {
-                throw new DomainException('Only active company memberships can have their role changed.');
-            }
+                if (! $locked->isActive()) {
+                    throw new DomainException('Only active company memberships can have their role changed.');
+                }
 
-            if ($locked->isCompanyOwner() && $newRole !== RoleName::CompanyOwner) {
-                $this->assertAnotherActiveOwnerExists($locked);
-            }
+                if ($locked->isCompanyOwner() && $newRole !== RoleName::CompanyOwner) {
+                    $this->assertAnotherActiveOwnerExists($locked);
+                }
 
-            $locked->forceFill([
-                'role_id' => $newRoleModel->getKey(),
-            ])->save();
+                $locked->forceFill([
+                    'role_id' => $newRoleModel->getKey(),
+                ])->save();
 
-            return $locked->fresh(['role', 'company', 'user']) ?? $locked;
-        });
+                return $locked->fresh(['role', 'company', 'user']) ?? $locked;
+            },
+        );
     }
 
     public function suspend(CompanyMembership $membership): CompanyMembership
     {
-        return DB::transaction(function () use ($membership): CompanyMembership {
-            $locked = $this->lockCompanyAndMembership($membership);
+        return CompanyMembership::runLockedOwnerMutation(
+            (int) $membership->company_id,
+            function () use ($membership): CompanyMembership {
+                $locked = $this->lockMembership($membership);
 
-            if (! $locked->isActive()) {
-                throw new DomainException('Only active company memberships can be suspended.');
-            }
+                if (! $locked->isActive()) {
+                    throw new DomainException('Only active company memberships can be suspended.');
+                }
 
-            if ($locked->isCompanyOwner()) {
-                $this->assertAnotherActiveOwnerExists($locked);
-            }
+                if ($locked->isCompanyOwner()) {
+                    $this->assertAnotherActiveOwnerExists($locked);
+                }
 
-            $locked->forceFill([
-                'status' => MembershipStatus::Suspended,
-                'suspended_at' => now(),
-            ])->save();
+                $locked->forceFill([
+                    'status' => MembershipStatus::Suspended,
+                    'suspended_at' => now(),
+                ])->save();
 
-            return $locked->fresh(['role', 'company', 'user']) ?? $locked;
-        });
+                return $locked->fresh(['role', 'company', 'user']) ?? $locked;
+            },
+        );
     }
 
     public function remove(CompanyMembership $membership): CompanyMembership
     {
-        return DB::transaction(function () use ($membership): CompanyMembership {
-            $locked = $this->lockCompanyAndMembership($membership);
+        return CompanyMembership::runLockedOwnerMutation(
+            (int) $membership->company_id,
+            function () use ($membership): CompanyMembership {
+                $locked = $this->lockMembership($membership);
 
-            if (! $locked->isActive()) {
-                throw new DomainException('Only active company memberships can be removed.');
-            }
+                if (! $locked->isActive()) {
+                    throw new DomainException('Only active company memberships can be removed.');
+                }
 
-            if ($locked->isCompanyOwner()) {
-                $this->assertAnotherActiveOwnerExists($locked);
-            }
+                if ($locked->isCompanyOwner()) {
+                    $this->assertAnotherActiveOwnerExists($locked);
+                }
 
-            $locked->forceFill([
-                'status' => MembershipStatus::Removed,
-                'removed_at' => now(),
-            ])->save();
+                $locked->forceFill([
+                    'status' => MembershipStatus::Removed,
+                    'removed_at' => now(),
+                ])->save();
 
-            return $locked->fresh(['role', 'company', 'user']) ?? $locked;
-        });
+                return $locked->fresh(['role', 'company', 'user']) ?? $locked;
+            },
+        );
     }
 
     private function assertCompanyRole(RoleName $role): void
@@ -156,17 +164,11 @@ final class EloquentCompanyMembershipRepository implements CompanyMembershipRepo
     }
 
     /**
-     * Locks the parent Company row first (serializing all concurrent membership
-     * mutations for that company without deadlocks) and then locks the target
-     * membership row along with active owner memberships in deterministic order.
+     * Locks and reloads the target membership inside the active company-locked
+     * transaction opened by `CompanyMembership::runLockedOwnerMutation()`.
      */
-    private function lockCompanyAndMembership(CompanyMembership $membership): CompanyMembership
+    private function lockMembership(CompanyMembership $membership): CompanyMembership
     {
-        Company::query()
-            ->whereKey($membership->company_id)
-            ->lockForUpdate()
-            ->first();
-
         return CompanyMembership::query()
             ->with(['role', 'company'])
             ->whereKey($membership->getKey())
@@ -174,6 +176,12 @@ final class EloquentCompanyMembershipRepository implements CompanyMembershipRepo
             ->firstOrFail();
     }
 
+    /**
+     * Locks and counts remaining active CompanyOwner rows using a non-aggregate
+     * `SELECT id ... ORDER BY id FOR UPDATE` query, which is portable across
+     * PostgreSQL (where `SELECT count(*) ... FOR UPDATE` is illegal), MySQL,
+     * and SQLite.
+     */
     private function assertAnotherActiveOwnerExists(CompanyMembership $ownerMembership): void
     {
         $ownerRoleId = Role::query()
@@ -185,16 +193,17 @@ final class EloquentCompanyMembershipRepository implements CompanyMembershipRepo
             throw new DomainException('A company must retain at least one active company owner.');
         }
 
-        $otherActiveOwners = CompanyMembership::query()
+        $otherActiveOwnerIds = CompanyMembership::query()
+            ->select('id')
             ->forCompany($ownerMembership->company_id)
             ->active()
             ->where('role_id', (int) $ownerRoleId)
             ->where('id', '!=', $ownerMembership->getKey())
             ->orderBy('id')
             ->lockForUpdate()
-            ->count();
+            ->pluck('id');
 
-        if ($otherActiveOwners < 1) {
+        if ($otherActiveOwnerIds->count() < 1) {
             throw new DomainException('A company must retain at least one active company owner.');
         }
     }
