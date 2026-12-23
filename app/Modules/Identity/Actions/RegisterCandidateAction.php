@@ -6,6 +6,7 @@ namespace App\Modules\Identity\Actions;
 
 use App\Modules\Identity\Data\RegisterCandidateData;
 use App\Modules\Identity\Enums\RoleName;
+use App\Modules\Identity\Events\CandidateRegistered;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Repositories\UserRepositoryInterface;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +25,7 @@ final class RegisterCandidateAction
 
     public function execute(RegisterCandidateData $data): User
     {
-        return DB::transaction(function () use ($data): User {
+        $candidate = DB::transaction(function () use ($data): User {
             $candidate = $this->users->createCandidate([
                 'name' => $data->name,
                 'email' => $data->email,
@@ -36,5 +37,9 @@ final class RegisterCandidateAction
 
             return $candidate;
         });
+
+        CandidateRegistered::dispatch($candidate);
+
+        return $candidate;
     }
 }

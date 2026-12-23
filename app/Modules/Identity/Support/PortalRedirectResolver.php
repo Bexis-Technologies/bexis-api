@@ -205,7 +205,8 @@ final class PortalRedirectResolver
         if ($user->isSuperAdmin()) {
             return $this->matchesPathPrefix($path, '/admin')
                 || $this->matchesPathPrefix($path, '/candidate')
-                || $this->matchesPathPrefix($path, '/employer');
+                || $this->matchesPathPrefix($path, '/employer')
+                || $this->matchesPathPrefix($path, '/email/verify');
         }
 
         if ($this->matchesPathPrefix($path, '/admin')) {
@@ -213,11 +214,13 @@ final class PortalRedirectResolver
         }
 
         if ($user->isCandidate()) {
-            return $this->matchesPathPrefix($path, '/candidate');
+            return $this->matchesPathPrefix($path, '/candidate')
+                || $this->matchesPathPrefix($path, '/email/verify');
         }
 
         if ($user->isCompanyMember()) {
-            return $this->matchesPathPrefix($path, '/employer');
+            return $this->matchesPathPrefix($path, '/employer')
+                || $this->matchesPathPrefix($path, '/email/verify');
         }
 
         return false;

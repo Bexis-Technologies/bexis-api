@@ -53,6 +53,14 @@ final class EloquentEmailVerificationTokenRepository implements EmailVerificatio
             ->first();
     }
 
+    public function findUsableByIdForUser(User $user, int $tokenId): ?EmailVerificationToken
+    {
+        return $user->emailVerificationTokens()
+            ->usable()
+            ->whereKey($tokenId)
+            ->first();
+    }
+
     public function incrementAttempts(EmailVerificationToken $token): void
     {
         $token->newQuery()->whereKey($token->getKey())->increment('attempts');

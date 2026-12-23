@@ -15,8 +15,8 @@ use Illuminate\Queue\SerializesModels;
  *
  * Carries the RAW token and the user's email so it can build a one-click link —
  * neither is ever persisted (only the token's SHA-256 hash is stored). The link
- * points at the FRONTEND reset page, not this API: the SPA reads token + email
- * from the query string and POSTs them back to /api/v1/password/reset.
+ * points at the Laravel application URL (`config('app.url')`), never the public
+ * marketing website (`config('app.frontend_url')`).
  */
 final class PasswordResetLinkMail extends Mailable
 {
@@ -47,9 +47,9 @@ final class PasswordResetLinkMail extends Mailable
      * urlencode() on the email keeps characters like '+' from being mangled in
      * the query string; the token is hex, so it needs no encoding.
      */
-    private function resetUrl(): string
+    public function resetUrl(): string
     {
-        $base = rtrim((string) config('app.frontend_url'), '/');
+        $base = rtrim((string) config('app.url'), '/');
 
         return $base.'/reset-password?token='.$this->token.'&email='.urlencode($this->email);
     }

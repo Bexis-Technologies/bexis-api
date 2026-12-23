@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Company\Http\Middleware\EnsureCompanyCanOperate;
+use App\Modules\Identity\Http\Middleware\EnsureEmailIsVerified;
 use App\Modules\Identity\Http\Middleware\EnsurePortalAccess;
 use App\Modules\Identity\Http\Middleware\EnsureUserHasRole;
 use App\Modules\Identity\Models\User;
@@ -18,6 +19,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Exceptions\InvalidSignatureException;
 use Spatie\Permission\Exceptions\UnauthorizedException as SpatieUnauthorizedException;
 use Spatie\Permission\Middleware\PermissionMiddleware;
 use Spatie\Permission\Middleware\RoleOrPermissionMiddleware;
@@ -40,6 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'role_or_permission' => RoleOrPermissionMiddleware::class,
             'company.active' => EnsureCompanyCanOperate::class,
             'portal' => EnsurePortalAccess::class,
+            'verified' => EnsureEmailIsVerified::class,
         ]);
 
         $middleware->redirectUsersTo(static function (Request $request): string {
@@ -74,6 +77,13 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->render(function (SpatieUnauthorizedException $e, Request $request) {
             if ($request->expectsJson()) {
                 return ApiResponse::error($e->getMessage(), $e->getStatusCode());
+            }
+        });
+
+        // Render invalid/expired signed verification links with the standard ApiResponse envelope on JSON
+        $exceptions->render(function (InvalidSignatureException $e, Request $request) {
+            if ($request->expectsJson()) {
+                return ApiResponse::error('This verification link is invalid or has expired.', 403);
             }
         });
     })->create();

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Notifications\Providers;
 
 use App\Modules\Company\Events\CompanyRegistered;
+use App\Modules\Identity\Events\CandidateRegistered;
 use App\Modules\Notifications\Contracts\NotificationSender;
 use App\Modules\Notifications\Listeners\SendEmailVerificationCode;
 use App\Modules\Notifications\MailNotificationSender;
@@ -14,9 +15,9 @@ use Illuminate\Support\ServiceProvider;
 /**
  * Wires the Notifications module.
  *
- * The CompanyRegistered -> SendEmailVerificationCode wiring is explicit because
+ * Registration-event -> SendEmailVerificationCode bindings are explicit because
  * Laravel's event auto-discovery only scans app/Listeners, and listeners now
- * live inside their module. Registering it in one place also makes the
+ * live inside their module. Registering them in one place also makes the
  * cross-module dependency visible instead of magic.
  */
 final class NotificationsServiceProvider extends ServiceProvider
@@ -29,5 +30,6 @@ final class NotificationsServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Event::listen(CompanyRegistered::class, SendEmailVerificationCode::class);
+        Event::listen(CandidateRegistered::class, SendEmailVerificationCode::class);
     }
 }

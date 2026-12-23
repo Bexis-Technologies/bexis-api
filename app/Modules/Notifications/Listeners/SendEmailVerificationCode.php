@@ -6,11 +6,13 @@ namespace App\Modules\Notifications\Listeners;
 
 use App\Modules\Company\Events\CompanyRegistered;
 use App\Modules\Identity\Actions\IssueEmailVerificationCode;
+use App\Modules\Identity\Events\CandidateRegistered;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * When a company is registered, issue the owner's first email-verification code.
+ * When a company or candidate is registered, issue the user's first
+ * email-verification code and signed verification link.
  *
  * The account is already committed by the time this runs. A mail-transport
  * failure must therefore never bubble up and turn a successful registration
@@ -23,7 +25,7 @@ final class SendEmailVerificationCode
         private readonly IssueEmailVerificationCode $issueCode,
     ) {}
 
-    public function handle(CompanyRegistered $event): void
+    public function handle(CompanyRegistered|CandidateRegistered $event): void
     {
         try {
             $this->issueCode->execute($event->user);

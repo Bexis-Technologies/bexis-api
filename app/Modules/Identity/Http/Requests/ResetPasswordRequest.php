@@ -6,9 +6,10 @@ namespace App\Modules\Identity\Http\Requests;
 
 use App\Modules\Identity\Data\ResetPasswordData;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Str;
 
 /**
- * Validates POST /api/v1/password/reset.
+ * Validates POST /api/v1/password/reset and POST /reset-password.
  *
  * Only the SHAPE is checked here — a token and a well-formed email are present,
  * and the new password meets policy (min 8, confirmed). Whether the token is
@@ -21,6 +22,15 @@ final class ResetPasswordRequest extends FormRequest
     public function authorize(): bool
     {
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('email'))) {
+            $this->merge([
+                'email' => Str::lower(trim($this->input('email'))),
+            ]);
+        }
     }
 
     /**

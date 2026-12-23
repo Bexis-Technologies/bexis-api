@@ -7,6 +7,9 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EmployerDashboardController;
 use App\Modules\Identity\Http\Controllers\AuthenticatedSessionController;
 use App\Modules\Identity\Http\Controllers\RegisteredUserController;
+use App\Modules\Identity\Http\Controllers\VerifyEmailLinkController;
+use App\Modules\Identity\Http\Controllers\WebEmailVerificationNotificationController;
+use App\Modules\Identity\Http\Controllers\WebPasswordResetController;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\PortalRedirectResolver;
 use App\Shared\Http\Middleware\HandleInertiaRequests;
@@ -42,6 +45,25 @@ Route::get('/', static function (PortalRedirectResolver $redirects) {
 
 // Module web routes. These use normal session auth, not Inertia.
 require app_path('Modules/Waitlist/Routes/web.php');
+
+// Backend-only password reset & email verification endpoints (no GET UI pages).
+Route::middleware('guest')->group(function (): void {
+    Route::post('/forgot-password', [WebPasswordResetController::class, 'sendResetLink'])
+        ->middleware('throttle:3,1')
+        ->name('password.email');
+
+    Route::post('/reset-password', [WebPasswordResetController::class, 'reset'])
+        ->middleware('throttle:6,1')
+        ->name('password.update');
+});
+
+Route::get('/email/verify/{id}/{hash}', VerifyEmailLinkController::class)
+    ->middleware(['auth:web,sanctum', 'throttle:6,1', 'signed:relative'])
+    ->name('verification.verify');
+
+Route::post('/email/verification-notification', WebEmailVerificationNotificationController::class)
+    ->middleware(['auth', 'throttle:1,1'])
+    ->name('verification.send');
 
 Route::middleware([HandleInertiaRequests::class])->group(function (): void {
     Route::middleware('guest')->group(function (): void {

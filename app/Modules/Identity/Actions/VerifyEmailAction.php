@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Repositories\EmailVerificationTokenRepositoryInterface;
 use App\Shared\Exceptions\InvalidVerificationCodeException;
 use App\Shared\Exceptions\TooManyVerificationAttemptsException;
+use Illuminate\Auth\Events\Verified;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -59,12 +60,16 @@ final class VerifyEmailAction
             throw new InvalidVerificationCodeException;
         }
 
-        // Burn the code and flip the user as a single unit: never consume the
-        // token without verifying, nor verify without consuming.
+        // Burn the code (and any other usable verification token) and flip the
+        // user as a single unit: never consume without verifying, nor verify
+        // without consuming.
         DB::transaction(function () use ($token, $user): void {
             $token->markConsumed();
+            $this->tokens->invalidateUsableForUser($user);
             $user->markEmailAsVerified();
         });
+
+        event(new Verified($user));
 
         return $user;
     }

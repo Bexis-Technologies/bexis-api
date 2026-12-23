@@ -4,23 +4,26 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Actions;
 
+use App\Modules\Identity\Models\EmailVerificationToken;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Repositories\EmailVerificationTokenRepositoryInterface;
 use App\Modules\Notifications\Contracts\NotificationSender;
 use App\Modules\Notifications\Mail\EmailVerificationCodeMail;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\URL;
 
 /**
- * Issues a fresh email-verification code for a user: generates the code, stores
- * only its SHA-256 hash, and emails the raw value.
+ * Issues a fresh email-verification code and signed verification link for a
+ * user: generates the code, stores only its SHA-256 hash, binds a temporary
+ * signed link to the stored token row, and emails both.
  *
- * Shared by two callers — the post-registration listener and the public
- * /email/resend endpoint — so the "only the newest code works" rule lives in
- * exactly one place.
+ * Shared by the post-registration listeners (Employer & Candidate),
+ * User::sendEmailVerificationNotification(), and resend endpoints so the
+ * "only the newest verification issuance works" rule lives in one place.
  */
 final class IssueEmailVerificationCode
 {
-    /** How long a freshly issued code stays valid. */
+    /** How long a freshly issued code and signed link stay valid. */
     public const int EXPIRY_MINUTES = 15;
 
     public function __construct(
@@ -39,16 +42,39 @@ final class IssueEmailVerificationCode
         // SHA-256 (not bcrypt) because we must look tokens up BY hash on verify,
         // so it has to be deterministic and indexable.
         $hash = hash('sha256', $code);
+        $expiresAt = now()->addMinutes(self::EXPIRY_MINUTES);
 
-        // Two writes as one unit: kill any previous usable code, then store the
-        // new one — so we never end up with the old code gone and the new one
-        // un-created. Mail is sent AFTER the commit: never hold a DB transaction
-        // open across a network call, and never email for a write that rolled back.
-        DB::transaction(function () use ($user, $hash): void {
+        // Two writes as one unit: kill any previous usable code/link, then store
+        // the new one — so we never end up with the old token gone and the new
+        // one un-created. Mail is sent AFTER the commit: never hold a DB
+        // transaction open across a network call, and never email for a write
+        // that rolled back.
+        /** @var EmailVerificationToken $tokenRecord */
+        $tokenRecord = DB::transaction(function () use ($user, $hash, $expiresAt): EmailVerificationToken {
             $this->tokens->invalidateUsableForUser($user);
-            $this->tokens->create($user, $hash, now()->addMinutes(self::EXPIRY_MINUTES));
+
+            return $this->tokens->create($user, $hash, $expiresAt);
         });
 
-        $this->sender->send($user, new EmailVerificationCodeMail($code, self::EXPIRY_MINUTES));
+        // Sign the relative path and prefix with config('app.url') so the
+        // verification link always points at the Laravel application URL and
+        // validates reliably behind TLS-terminating reverse proxies (Render).
+        $signedPath = URL::temporarySignedRoute(
+            'verification.verify',
+            $expiresAt,
+            [
+                'id' => $user->getKey(),
+                'hash' => sha1($user->getEmailForVerification()),
+                'token' => $tokenRecord->getKey(),
+            ],
+            absolute: false,
+        );
+
+        $verificationUrl = rtrim((string) config('app.url'), '/').$signedPath;
+
+        $this->sender->send(
+            $user,
+            new EmailVerificationCodeMail($code, self::EXPIRY_MINUTES, $verificationUrl),
+        );
     }
 }

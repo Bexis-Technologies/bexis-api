@@ -15,6 +15,23 @@
             {{ $code }}
         </p>
 
+        @if (! empty($verificationUrl))
+            <p style="margin: 0 0 16px;">Or verify your email directly using the button below:</p>
+
+            <p style="text-align: center; margin: 24px 0;">
+                <a href="{{ $verificationUrl }}" style="display: inline-block; background: #1d4ed8; color: #ffffff; text-decoration: none; font-weight: bold; padding: 12px 24px; border-radius: 8px;">
+                    Verify email
+                </a>
+            </p>
+
+            <p style="margin: 0 0 8px; color: #6b7280; font-size: 13px;">
+                If the button doesn't work, copy and paste this URL into your browser:
+            </p>
+            <p style="margin: 0 0 16px; word-break: break-all; font-size: 13px; color: #1d4ed8;">
+                {{ $verificationUrl }}
+            </p>
+        @endif
+
         <p style="margin: 0 0 16px;">This code expires in {{ $expiresInMinutes }} minutes.</p>
 
         <p style="color: #6b7280; font-size: 13px; margin: 0;">

@@ -52,6 +52,14 @@ interface EmailVerificationTokenRepositoryInterface
     public function findCurrentUsableForUser(User $user): ?EmailVerificationToken;
 
     /**
+     * Find a specific usable token row belonging to this user by ID, or null.
+     *
+     * Used by signed verification links so resending a new code/link or
+     * consuming the token immediately invalidates earlier links.
+     */
+    public function findUsableByIdForUser(User $user, int $tokenId): ?EmailVerificationToken;
+
+    /**
      * Record one failed guess against the token row.
      *
      * Incremented through the query builder so `attempts` stays out of the
