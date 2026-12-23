@@ -35,41 +35,71 @@ final class VerifyEmailAction
 
     public function execute(User $user, VerifyEmailData $data): User
     {
-        // Idempotent: an already-verified user needs no code. This also
-        // gracefully absorbs a double-submit from the client.
-        if ($user->hasVerifiedEmail()) {
-            return $user;
-        }
+        /** @var array{status: string} $outcome */
+        $outcome = DB::transaction(function () use ($user, $data): array {
+            /** @var User $lockedUser */
+            $lockedUser = User::query()
+                ->whereKey($user->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $token = $this->tokens->findCurrentUsableForUser($user);
+            // Idempotent: an already-verified user needs no code. This also
+            // gracefully absorbs a double-submit from the client.
+            if ($lockedUser->hasVerifiedEmail()) {
+                return ['status' => 'already_verified'];
+            }
 
-        // One generic failure for wrong / expired / missing - never say which.
-        if ($token === null) {
-            throw new InvalidVerificationCodeException;
-        }
+            $token = $this->tokens->findCurrentUsableForUser($lockedUser, lockForUpdate: true);
 
-        if ($token->attempts >= self::MAX_ATTEMPTS) {
+            // One generic failure for wrong / expired / missing - never say which.
+            if ($token === null) {
+                return ['status' => 'invalid'];
+            }
+
+            if ($token->attempts >= self::MAX_ATTEMPTS) {
+                return ['status' => 'too_many_attempts'];
+            }
+
+            $hash = hash('sha256', $data->code);
+
+            if (! hash_equals($token->token_hash, $hash)) {
+                // Return cleanly so the attempt increment commits before throwing.
+                $this->tokens->incrementAttempts($token);
+
+                return ['status' => 'invalid'];
+            }
+
+            if (! $this->tokens->consumeUsable($lockedUser, $token)) {
+                return ['status' => 'invalid'];
+            }
+
+            $this->tokens->invalidateUsableForUser($lockedUser);
+
+            $marked = User::query()
+                ->whereKey($lockedUser->getKey())
+                ->whereNull('email_verified_at')
+                ->update(['email_verified_at' => now()]);
+
+            if ($marked !== 1) {
+                return ['status' => 'already_verified'];
+            }
+
+            return ['status' => 'verified'];
+        });
+
+        if ($outcome['status'] === 'too_many_attempts') {
             throw new TooManyVerificationAttemptsException;
         }
 
-        $hash = hash('sha256', $data->code);
-
-        if (! hash_equals($token->token_hash, $hash)) {
-            $this->tokens->incrementAttempts($token);
-
+        if ($outcome['status'] === 'invalid') {
             throw new InvalidVerificationCodeException;
         }
 
-        // Burn the code (and any other usable verification token) and flip the
-        // user as a single unit: never consume without verifying, nor verify
-        // without consuming.
-        DB::transaction(function () use ($token, $user): void {
-            $token->markConsumed();
-            $this->tokens->invalidateUsableForUser($user);
-            $user->markEmailAsVerified();
-        });
+        $user->refresh();
 
-        event(new Verified($user));
+        if ($outcome['status'] === 'verified') {
+            event(new Verified($user));
+        }
 
         return $user;
     }

@@ -20,6 +20,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Exceptions\InvalidSignatureException;
+use Laravel\Sanctum\Http\Middleware\AuthenticateSession as SanctumAuthenticateSession;
 use Spatie\Permission\Exceptions\UnauthorizedException as SpatieUnauthorizedException;
 use Spatie\Permission\Middleware\PermissionMiddleware;
 use Spatie\Permission\Middleware\RoleOrPermissionMiddleware;
@@ -32,6 +33,13 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Use Sanctum's AuthenticateSession on web routes so password-hash
+        // session invalidation works across all session drivers (database,
+        // file, cookie, redis, array) without failing on Sanctum RequestGuard.
+        $middleware->web(append: [
+            SanctumAuthenticateSession::class,
+        ]);
+
         $middleware->api(prepend: [
             ForceJsonResponse::class,
         ]);

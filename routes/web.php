@@ -46,24 +46,11 @@ Route::get('/', static function (PortalRedirectResolver $redirects) {
 // Module web routes. These use normal session auth, not Inertia.
 require app_path('Modules/Waitlist/Routes/web.php');
 
-// Backend-only password reset & email verification endpoints (no GET UI pages).
-Route::middleware('guest')->group(function (): void {
-    Route::post('/forgot-password', [WebPasswordResetController::class, 'sendResetLink'])
-        ->middleware('throttle:3,1')
-        ->name('password.email');
-
-    Route::post('/reset-password', [WebPasswordResetController::class, 'reset'])
-        ->middleware('throttle:6,1')
-        ->name('password.update');
-});
-
+// Signed email verification link — intentionally outside HandleInertiaRequests
+// so raw browser link clicks and Sanctum JSON callers both work cleanly.
 Route::get('/email/verify/{id}/{hash}', VerifyEmailLinkController::class)
-    ->middleware(['auth:web,sanctum', 'throttle:6,1', 'signed:relative'])
+    ->middleware(['auth:web,sanctum', 'throttle:6,1,email-verify', 'signed:relative'])
     ->name('verification.verify');
-
-Route::post('/email/verification-notification', WebEmailVerificationNotificationController::class)
-    ->middleware(['auth', 'throttle:1,1'])
-    ->name('verification.send');
 
 Route::middleware([HandleInertiaRequests::class])->group(function (): void {
     Route::middleware('guest')->group(function (): void {
@@ -77,10 +64,21 @@ Route::middleware([HandleInertiaRequests::class])->group(function (): void {
         Route::post('/register/employer', [RegisteredUserController::class, 'storeEmployer'])
             ->middleware('throttle:5,1')
             ->name('register.employer');
+
+        // Backend-only password reset POST endpoints (no GET UI pages).
+        Route::post('/forgot-password', [WebPasswordResetController::class, 'sendResetLink'])
+            ->middleware('throttle:3,1,password-forgot')
+            ->name('password.email');
+        Route::post('/reset-password', [WebPasswordResetController::class, 'reset'])
+            ->middleware('throttle:6,1,password-reset')
+            ->name('password.update');
     });
 
     Route::middleware('auth')->group(function (): void {
         Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
+        Route::post('/email/verification-notification', WebEmailVerificationNotificationController::class)
+            ->middleware('throttle:1,1,email-resend')
+            ->name('verification.send');
         Route::get('/dashboard', DashboardController::class)->name('dashboard');
 
         Route::prefix('candidate')

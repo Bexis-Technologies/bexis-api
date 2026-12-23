@@ -24,4 +24,10 @@ interface PasswordResetTokenRepositoryInterface
     public function invalidateUsableForUser(User $user): void;
 
     public function findUsableByHashForUser(User $user, string $tokenHash): ?PasswordResetToken;
+
+    /**
+     * Atomically claim and consume a single usable reset token matching this
+     * hash for the user. Returns true only when this call consumed the row.
+     */
+    public function consumeUsableByHashForUser(User $user, string $tokenHash): bool;
 }

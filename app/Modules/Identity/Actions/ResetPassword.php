@@ -40,15 +40,14 @@ final class ResetPassword
         }
 
         // Only the hash was stored, so hash the submitted token the same way and
-        // look for a still-usable match belonging to THIS user.
+        // atomically claim a still-usable match inside the transaction.
         $hash = hash('sha256', $data->token);
-        $token = $this->tokens->findUsableByHashForUser($user, $hash);
 
-        if ($token === null) {
-            throw new InvalidResetTokenException;
-        }
+        DB::transaction(function () use ($user, $hash, $data): void {
+            if (! $this->tokens->consumeUsableByHashForUser($user, $hash)) {
+                throw new InvalidResetTokenException;
+            }
 
-        DB::transaction(function () use ($user, $token, $data): void {
             // Assigning plaintext is correct — the model's `password => 'hashed'`
             // cast hashes it on save. Never call Hash::make() by hand.
             $user->password = $data->password;
@@ -57,22 +56,25 @@ final class ResetPassword
             $user->setRememberToken(Str::random(60));
             $user->save();
 
-            // Single-use: burn this token and any other usable reset tokens for the user.
-            $token->markConsumed();
+            // Burn any other usable reset tokens for the user.
             $this->tokens->invalidateUsableForUser($user);
 
             // Revoke every Sanctum personal access token.
             $user->tokens()->delete();
 
-            // Invalidate all persisted database web sessions for this user.
-            $sessionConnection = config('session.connection');
-            $sessionTable = (string) config('session.table', 'sessions');
+            // Invalidate persisted database web sessions only when the database
+            // session driver is active (other drivers are invalidated via
+            // Laravel's AuthenticateSession middleware on password hash change).
+            if (config('session.driver') === 'database') {
+                $sessionConnection = config('session.connection');
+                $sessionTable = (string) config('session.table', 'sessions');
 
-            if (Schema::connection($sessionConnection)->hasTable($sessionTable)) {
-                DB::connection($sessionConnection)
-                    ->table($sessionTable)
-                    ->where('user_id', $user->getKey())
-                    ->delete();
+                if (Schema::connection($sessionConnection)->hasTable($sessionTable)) {
+                    DB::connection($sessionConnection)
+                        ->table($sessionTable)
+                        ->where('user_id', $user->getKey())
+                        ->delete();
+                }
             }
         });
 

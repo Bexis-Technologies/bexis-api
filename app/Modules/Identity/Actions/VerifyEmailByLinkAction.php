@@ -37,21 +37,41 @@ final class VerifyEmailByLinkAction
             throw new UnauthorizedException('verify this email address');
         }
 
-        if ($user->hasVerifiedEmail()) {
-            throw new EmailAlreadyVerifiedException;
-        }
+        $verifiedUser = DB::transaction(function () use ($user, $tokenId): User {
+            /** @var User $lockedUser */
+            $lockedUser = User::query()
+                ->whereKey($user->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        if ($tokenId !== null && $this->tokens->findUsableByIdForUser($user, $tokenId) === null) {
-            throw new InvalidVerificationCodeException;
-        }
+            if ($lockedUser->hasVerifiedEmail()) {
+                throw new EmailAlreadyVerifiedException;
+            }
 
-        DB::transaction(function () use ($user): void {
-            $this->tokens->invalidateUsableForUser($user);
-            $user->markEmailAsVerified();
+            if ($tokenId !== null && ! $this->tokens->consumeUsableByIdForUser($lockedUser, $tokenId)) {
+                throw new InvalidVerificationCodeException;
+            }
+
+            $this->tokens->invalidateUsableForUser($lockedUser);
+
+            // Conditional update guarantees at most one concurrent caller can
+            // transition the account from unverified to verified.
+            $marked = User::query()
+                ->whereKey($lockedUser->getKey())
+                ->whereNull('email_verified_at')
+                ->update(['email_verified_at' => now()]);
+
+            if ($marked !== 1) {
+                throw new EmailAlreadyVerifiedException;
+            }
+
+            return $lockedUser->refresh();
         });
 
-        event(new Verified($user));
+        $user->refresh();
 
-        return $user;
+        event(new Verified($verifiedUser));
+
+        return $verifiedUser;
     }
 }

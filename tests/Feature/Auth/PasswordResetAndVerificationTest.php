@@ -6,12 +6,24 @@ namespace Tests\Feature\Auth;
 
 use App\Modules\Company\Enums\CompanyStatus;
 use App\Modules\Company\Models\Company;
+use App\Modules\Identity\Actions\ResetPassword;
+use App\Modules\Identity\Actions\VerifyEmailAction;
+use App\Modules\Identity\Actions\VerifyEmailByLinkAction;
+use App\Modules\Identity\Data\ResetPasswordData;
+use App\Modules\Identity\Data\VerifyEmailData;
 use App\Modules\Identity\Enums\RoleName;
+use App\Modules\Identity\Models\EmailVerificationToken;
 use App\Modules\Identity\Models\PasswordResetToken;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Repositories\EmailVerificationTokenRepositoryInterface;
+use App\Modules\Identity\Repositories\PasswordResetTokenRepositoryInterface;
+use App\Modules\Identity\Repositories\UserRepositoryInterface;
 use App\Modules\Notifications\Contracts\NotificationSender;
 use App\Modules\Notifications\Mail\EmailVerificationCodeMail;
 use App\Modules\Notifications\Mail\PasswordResetLinkMail;
+use App\Shared\Exceptions\InvalidResetTokenException;
+use App\Shared\Exceptions\InvalidVerificationCodeException;
+use App\Shared\Http\Middleware\HandleInertiaRequests;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Events\Verified;
@@ -23,7 +35,9 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\URL;
+use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Sanctum\Sanctum;
+use Mockery;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -225,6 +239,7 @@ final class PasswordResetAndVerificationTest extends TestCase
     {
         Mail::fake();
         Event::fake([PasswordReset::class]);
+        config()->set('session.driver', 'database');
 
         $user = $this->createEmployer(attributes: [
             'email' => 'owner@acme.test',
@@ -527,6 +542,7 @@ final class PasswordResetAndVerificationTest extends TestCase
 
         // Alice's email changes after link issuance → hash no longer matches → 403.
         $alice->forceFill(['email' => 'alice.new@example.test'])->save();
+        $this->flushSession();
 
         $this->actingAs($alice->fresh())
             ->get((string) $aliceUrl)
@@ -728,6 +744,7 @@ final class PasswordResetAndVerificationTest extends TestCase
 
         // Unverified Candidate & Employer are blocked with 403 (never 500).
         $this->actingAs($unverifiedCandidate)->get('/_test/core03/web-protected')->assertForbidden();
+        $this->flushSession();
         $this->actingAs($unverifiedEmployer)->get('/_test/core03/web-protected')->assertForbidden();
 
         Sanctum::actingAs($unverifiedCandidate);
@@ -741,8 +758,11 @@ final class PasswordResetAndVerificationTest extends TestCase
             ->assertJsonPath('success', false);
 
         // Verified Candidate & Employer are allowed on verified routes.
-        $this->actingAs($verifiedCandidate)->get('/_test/core03/web-protected')->assertOk();
-        $this->actingAs($verifiedActiveEmployer)->get('/_test/core03/web-protected')->assertOk();
+        $this->app->make('auth')->shouldUse('web');
+        $this->flushSession();
+        $this->actingAs($verifiedCandidate, 'web')->get('/_test/core03/web-protected')->assertOk();
+        $this->flushSession();
+        $this->actingAs($verifiedActiveEmployer, 'web')->get('/_test/core03/web-protected')->assertOk();
 
         Sanctum::actingAs($verifiedCandidate);
         $this->getJson('/_test/core03/api-protected')->assertOk();
@@ -755,7 +775,9 @@ final class PasswordResetAndVerificationTest extends TestCase
         $this->getJson('/_test/core03/api-operational')->assertOk();
 
         // SuperAdmin bypasses verification gate.
-        $this->actingAs($superAdmin)->get('/_test/core03/web-protected')->assertOk();
+        $this->app->make('auth')->shouldUse('web');
+        $this->flushSession();
+        $this->actingAs($superAdmin, 'web')->get('/_test/core03/web-protected')->assertOk();
         Sanctum::actingAs($superAdmin);
         $this->getJson('/_test/core03/api-operational')->assertOk();
     }
@@ -812,5 +834,323 @@ final class PasswordResetAndVerificationTest extends TestCase
         $this->actingAs($candidate->fresh())
             ->get($url)
             ->assertForbidden();
+    }
+
+    // -------------------------------------------------------------------------
+    // E. Blocking-Fix Regression Coverage (Throttles, Sessions, Atomicity, Flash)
+    // -------------------------------------------------------------------------
+
+    public function test_failed_verification_attempts_do_not_throttle_verification_resend(): void
+    {
+        Mail::fake();
+        $candidate = $this->createCandidate(['email' => 'recover.resend@example.test']);
+        $candidate->sendEmailVerificationNotification();
+
+        $signedUrl = null;
+        Mail::assertSent(EmailVerificationCodeMail::class, function (EmailVerificationCodeMail $mail) use (&$signedUrl): bool {
+            $signedUrl = $mail->verificationUrl;
+
+            return true;
+        });
+
+        // 1) User clicks a tampered/expired verification link (hits `email-verify` bucket).
+        $this->actingAs($candidate)
+            ->get($signedUrl.'broken')
+            ->assertForbidden();
+
+        // 2) User mistypes a 6-digit OTP via API (hits `email-verify` bucket again).
+        Sanctum::actingAs($candidate);
+        $this->postJson('/api/v1/email/verify', ['code' => '000000'])
+            ->assertStatus(422);
+
+        // 3) User can still immediately request a resend via web (`email-resend` bucket is separate).
+        $this->app->make('auth')->shouldUse('web');
+        $this->actingAs($candidate, 'web')
+            ->post('/email/verification-notification')
+            ->assertRedirect()
+            ->assertSessionHas('status');
+
+        // 4) Subsequent API resend hits the shared `email-resend` bucket and is throttled (1/min).
+        Sanctum::actingAs($candidate);
+        $this->postJson('/api/v1/email/resend')
+            ->assertStatus(429);
+    }
+
+    public function test_forgot_and_reset_web_api_twins_share_capability_buckets_without_cross_collision(): void
+    {
+        // 2 API + 1 web forgot-password requests exhaust the shared 3/min `password-forgot` bucket.
+        $this->postJson('/api/v1/password/forgot', ['email' => 'a@example.test'])->assertOk();
+        $this->postJson('/api/v1/password/forgot', ['email' => 'b@example.test'])->assertOk();
+        $this->post('/forgot-password', ['email' => 'c@example.test'])->assertRedirect();
+
+        // Both web and API forgot endpoints are now throttled.
+        $this->postJson('/api/v1/password/forgot', ['email' => 'd@example.test'])->assertStatus(429);
+        $this->post('/forgot-password', ['email' => 'e@example.test'])->assertStatus(429);
+
+        // Separate `password-reset` bucket (6/min) is completely unaffected by `password-forgot`.
+        $resetPayload = [
+            'email' => 'nobody@example.test',
+            'token' => 'invalid-token',
+            'password' => 'NewPassword123!',
+            'password_confirmation' => 'NewPassword123!',
+        ];
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->postJson('/api/v1/password/reset', $resetPayload)->assertStatus(422);
+            $this->post('/reset-password', $resetPayload)->assertSessionHasErrors('email');
+        }
+
+        // 7th attempt across either twin is throttled by the shared `password-reset` bucket.
+        $this->postJson('/api/v1/password/reset', $resetPayload)->assertStatus(429);
+        $this->post('/reset-password', $resetPayload)->assertStatus(429);
+    }
+
+    public function test_authenticate_session_invalidates_active_web_session_after_password_reset_on_non_database_driver(): void
+    {
+        Mail::fake();
+        config()->set('session.driver', 'array');
+
+        $candidate = $this->createCandidate(['email' => 'session.array@example.test'], verified: true);
+
+        // Sign in on web and confirm dashboard works (AuthenticateSession stores password hash).
+        $this->post('/login', [
+            'email' => $candidate->email,
+            'password' => 'OriginalPass123!',
+        ])->assertRedirect(route('candidate.dashboard'));
+
+        $this->get(route('candidate.dashboard'))->assertOk();
+
+        // Issue and redeem a password reset through the Action / API flow.
+        $this->postJson('/api/v1/password/forgot', ['email' => $candidate->email])->assertOk();
+
+        $rawToken = null;
+        Mail::assertSent(PasswordResetLinkMail::class, function (PasswordResetLinkMail $mail) use (&$rawToken): bool {
+            $rawToken = $mail->token;
+
+            return true;
+        });
+
+        $this->postJson('/api/v1/password/reset', [
+            'email' => $candidate->email,
+            'token' => (string) $rawToken,
+            'password' => 'RotatedPass999!',
+            'password_confirmation' => 'RotatedPass999!',
+        ])->assertOk();
+
+        // Simulate a fresh PHP-FPM request (clear in-process cached user model on the guard)
+        // while keeping the existing session cookie/payload intact.
+        $this->app->make('auth')->forgetGuards();
+
+        // Next web request with the old authenticated session must be rejected by AuthenticateSession.
+        $this->get(route('candidate.dashboard'))->assertRedirect(route('login'));
+        $this->assertGuest();
+    }
+
+    public function test_password_reset_skips_sql_session_queries_under_redis_and_file_drivers(): void
+    {
+        config()->set('session.driver', 'redis');
+        config()->set('session.connection', 'nonexistent_redis_connection');
+
+        $user = $this->createCandidate([
+            'email' => 'redis.session@example.test',
+            'remember_token' => 'old-remember-token',
+        ]);
+        $user->createToken('api');
+        $user->passwordResetTokens()->create([
+            'token_hash' => hash('sha256', 'redis-reset-token'),
+            'expires_at' => now()->addHour(),
+        ]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->postJson('/api/v1/password/reset', [
+            'email' => $user->email,
+            'token' => 'redis-reset-token',
+            'password' => 'RedisSafePass123!',
+            'password_confirmation' => 'RedisSafePass123!',
+        ])->assertOk();
+
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        foreach ($queries as $query) {
+            $this->assertStringNotContainsString(
+                'sessions',
+                strtolower((string) ($query['query'] ?? '')),
+                'ResetPassword must not execute session-table SQL when SESSION_DRIVER is not database.',
+            );
+        }
+
+        $user->refresh();
+        $this->assertTrue(Hash::check('RedisSafePass123!', $user->password));
+        $this->assertNotSame('old-remember-token', $user->remember_token);
+        $this->assertSame(0, $user->tokens()->count());
+    }
+
+    public function test_reset_password_atomic_consumption_rejects_simulated_concurrent_replay(): void
+    {
+        Event::fake([PasswordReset::class]);
+
+        $user = $this->createCandidate(['email' => 'atomic.reset@example.test']);
+        $user->passwordResetTokens()->create([
+            'token_hash' => hash('sha256', 'atomic-reset-token'),
+            'expires_at' => now()->addHour(),
+        ]);
+
+        // Simulate a concurrent caller that already claimed the token row (0 affected rows).
+        $repo = Mockery::mock(PasswordResetTokenRepositoryInterface::class);
+        $repo->shouldReceive('consumeUsableByHashForUser')->once()->andReturn(false);
+        $repo->shouldNotReceive('invalidateUsableForUser');
+
+        $action = new ResetPassword(
+            users: app(UserRepositoryInterface::class),
+            tokens: $repo,
+        );
+
+        try {
+            $action->execute(new ResetPasswordData(
+                email: $user->email,
+                token: 'atomic-reset-token',
+                password: 'AttackerPassword123!',
+            ));
+            $this->fail('Expected InvalidResetTokenException when atomic consume returns false.');
+        } catch (InvalidResetTokenException) {
+            // Expected.
+        }
+
+        $this->assertTrue(Hash::check('OriginalPass123!', $user->fresh()->password));
+        Event::assertNotDispatched(PasswordReset::class);
+    }
+
+    public function test_verify_email_by_link_atomic_consumption_rejects_simulated_concurrent_replay(): void
+    {
+        Event::fake([Verified::class]);
+
+        $candidate = $this->createCandidate(['email' => 'atomic.link@example.test']);
+        /** @var EmailVerificationToken $token */
+        $token = $candidate->emailVerificationTokens()->create([
+            'token_hash' => hash('sha256', '123456'),
+            'expires_at' => now()->addMinutes(15),
+        ]);
+
+        // Simulate a racing request that consumed the token row before our atomic update.
+        $repo = Mockery::mock(EmailVerificationTokenRepositoryInterface::class);
+        $repo->shouldReceive('consumeUsableByIdForUser')->once()->andReturn(false);
+        $repo->shouldNotReceive('invalidateUsableForUser');
+
+        $action = new VerifyEmailByLinkAction($repo);
+
+        try {
+            $action->execute(
+                user: $candidate,
+                id: (string) $candidate->getKey(),
+                hash: sha1($candidate->getEmailForVerification()),
+                tokenId: (int) $token->getKey(),
+            );
+            $this->fail('Expected InvalidVerificationCodeException when atomic consume returns false.');
+        } catch (InvalidVerificationCodeException) {
+            // Expected.
+        }
+
+        $this->assertFalse($candidate->fresh()->hasVerifiedEmail());
+        Event::assertNotDispatched(Verified::class);
+    }
+
+    public function test_verify_email_otp_commits_failed_attempts_and_only_dispatches_verified_once(): void
+    {
+        Event::fake([Verified::class]);
+
+        $candidate = $this->createCandidate(['email' => 'atomic.otp@example.test']);
+        /** @var EmailVerificationToken $token */
+        $token = $candidate->emailVerificationTokens()->create([
+            'token_hash' => hash('sha256', '654321'),
+            'expires_at' => now()->addMinutes(15),
+        ]);
+
+        $action = app(VerifyEmailAction::class);
+
+        // Wrong guess inside transaction still persists incremented attempt counter.
+        try {
+            $action->execute($candidate, new VerifyEmailData(code: '000000'));
+            $this->fail('Expected InvalidVerificationCodeException on wrong OTP.');
+        } catch (InvalidVerificationCodeException) {
+            // Expected.
+        }
+
+        $this->assertSame(1, $token->fresh()->attempts);
+        $this->assertFalse($candidate->fresh()->hasVerifiedEmail());
+
+        // First valid OTP verifies and dispatches Verified once.
+        $action->execute($candidate, new VerifyEmailData(code: '654321'));
+        $this->assertTrue($candidate->fresh()->hasVerifiedEmail());
+        Event::assertDispatchedTimes(Verified::class, 1);
+
+        // Second submission is idempotent (preserves API contract) and does NOT re-dispatch Verified.
+        $action->execute($candidate, new VerifyEmailData(code: '654321'));
+        Event::assertDispatchedTimes(Verified::class, 1);
+
+        // Simulated concurrent replay where consumeUsable returns false for another unverified user.
+        $racingUser = $this->createCandidate(['email' => 'atomic.otp.race@example.test']);
+        /** @var EmailVerificationToken $racingToken */
+        $racingToken = $racingUser->emailVerificationTokens()->create([
+            'token_hash' => hash('sha256', '777888'),
+            'expires_at' => now()->addMinutes(15),
+        ]);
+
+        $repo = Mockery::mock(EmailVerificationTokenRepositoryInterface::class);
+        $repo->shouldReceive('findCurrentUsableForUser')->once()->andReturn($racingToken);
+        $repo->shouldReceive('consumeUsable')->once()->andReturn(false);
+        $repo->shouldNotReceive('invalidateUsableForUser');
+
+        $racingAction = new VerifyEmailAction($repo);
+
+        try {
+            $racingAction->execute($racingUser, new VerifyEmailData(code: '777888'));
+            $this->fail('Expected InvalidVerificationCodeException when atomic consumeUsable returns false.');
+        } catch (InvalidVerificationCodeException) {
+            // Expected.
+        }
+
+        $this->assertFalse($racingUser->fresh()->hasVerifiedEmail());
+        Event::assertDispatchedTimes(Verified::class, 1);
+    }
+
+    public function test_inertia_exposes_status_flash_prop_and_middleware_placement_on_web_post_routes(): void
+    {
+        Mail::fake();
+        $candidate = $this->createCandidate(['email' => 'flash.inertia@example.test']);
+
+        // Confirm HandleInertiaRequests is applied to web POST routes, not to GET verification link.
+        $this->assertContains(HandleInertiaRequests::class, Route::getRoutes()->getByName('password.email')->gatherMiddleware());
+        $this->assertContains(HandleInertiaRequests::class, Route::getRoutes()->getByName('password.update')->gatherMiddleware());
+        $this->assertContains(HandleInertiaRequests::class, Route::getRoutes()->getByName('verification.send')->gatherMiddleware());
+        $this->assertNotContains(HandleInertiaRequests::class, Route::getRoutes()->getByName('verification.verify')->gatherMiddleware());
+
+        // Web forgot-password flashes `status` into Inertia shared flash props.
+        $this->from(route('login'))
+            ->post('/forgot-password', ['email' => $candidate->email])
+            ->assertRedirect(route('login'));
+
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Auth/Login')
+                ->where('flash.status', 'If an account exists for that email, a password reset link has been sent.')
+            );
+
+        // Web verification resend flashes `status` into Inertia shared flash props on dashboard.
+        $this->actingAs($candidate)
+            ->from(route('candidate.dashboard'))
+            ->post('/email/verification-notification')
+            ->assertRedirect(route('candidate.dashboard'));
+
+        $this->actingAs($candidate)
+            ->get(route('candidate.dashboard'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Candidate/Dashboard')
+                ->where('flash.status', 'A new verification code has been sent to your email.')
+            );
     }
 }
